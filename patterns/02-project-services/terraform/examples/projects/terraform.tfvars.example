@@ -1,0 +1,82 @@
+# Copy to terraform.tfvars (gitignored) and edit. Names below are placeholders.
+
+workspace_host    = "https://<workspace>.cloud.databricks.com"
+workspace_profile = "<workspace-profile>"
+account_host      = "https://accounts.cloud.databricks.com"
+account_id        = "<account-id>"
+account_profile   = "<account-profile>"
+
+catalog = "<catalog>"
+schema  = "ai_projects"
+
+# Empty = all workspaces. Budget scope can't be edited later, so decide this up front.
+workspace_ids          = []
+include_external_spend = true
+
+# ---------------------------------------------------------------------------
+# Approved routes, defined once. Find hosted model names with:
+#   databricks ai-gateway list-model-services --parent schemas/system.ai
+# ---------------------------------------------------------------------------
+model_routes = {
+  "claude-sonnet" = {
+    destinations = [{
+      name                 = "primary"
+      destination_type     = "DESTINATION_TYPE_PAY_PER_TOKEN_FOUNDATION_MODEL"
+      pay_per_token_config = { model = "models/system.ai.<claude-sonnet-model>" }
+    }]
+  }
+
+  # External model through an existing model provider service, with a hosted fallback.
+  "gpt" = {
+    destinations = [{
+      name             = "primary"
+      destination_type = "DESTINATION_TYPE_EXTERNAL_FOUNDATION_MODEL"
+      external_model_config = {
+        model_provider_service = "model-provider-services/<catalog>.<schema>.<openai-provider-service>"
+        target                 = { model = "<provider-model-id>" }
+      }
+    }]
+    fallback_destinations = [{
+      name                 = "fallback"
+      destination_type     = "DESTINATION_TYPE_PAY_PER_TOKEN_FOUNDATION_MODEL"
+      pay_per_token_config = { model = "models/system.ai.<hosted-fallback-model>" }
+    }]
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Projects. Example: project total $1,000/month; everyone in it gets $300/month,
+# except Bob, who gets $800. Alice uses the default $300.
+# ---------------------------------------------------------------------------
+projects = {
+  "0421" = {
+    group                      = "project-0421-members"
+    models                     = ["claude-sonnet", "gpt"]
+    monthly_limit_usd          = 1000
+    warning_percentages        = [80]
+    per_user_monthly_limit_usd = 300
+    per_user_overrides = {
+      users = { "bob@example.com" = 800 }
+    }
+    alert_emails    = ["project-0421-owner@example.com"]
+    budget_managers = ["users/project-0421-owner@example.com"]
+    budget_viewers  = ["groups/finance-partners"]
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Optional: personal tiers on the shared services, and an account-wide backstop.
+# ---------------------------------------------------------------------------
+personal = {
+  services               = ["<catalog>.<schema>.claude-sonnet"]
+  base_monthly_limit_usd = 50
+  tier_groups = {
+    "ai-tier-pro" = 150
+    "ai-tier-max" = 400
+  }
+}
+
+backstop = {
+  monthly_usd  = 50000
+  alert_emails = ["ai-platform-team@example.com"]
+}
