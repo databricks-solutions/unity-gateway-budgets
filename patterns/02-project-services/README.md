@@ -215,6 +215,15 @@ Developers can run `ug usage --all` to see every limit that applies to them.
 - **Genie and AI Functions.** Genie spend counts toward budgets without a tag filter (or a
   `databricks-product: genie` budget), not toward project budgets.
 
+- **Override amounts are rounded to cents.** Thresholds keep fractions of a cent (0.005), but a
+  per-user override of 0.015 is stored as 0.02, so Terraform shows a diff on every plan. Use whole
+  cents for overrides.
+- **New workspaces need a few minutes.** Right after a workspace is created, Unity Gateway calls can
+  return `404 METASTORE_DOES_NOT_EXIST` even though Unity Catalog works. It cleared after about
+  10 minutes in testing.
+- **Older CLI versions don't show `include_external_spend`** on `databricks account budgets get`.
+  Read the budget through the API (or the account console) to confirm it.
+
 ### Terraform specifics
 
 - `databricks_budget` matches `alert_configurations` by position. Don't reorder them in place; the
@@ -234,7 +243,12 @@ Developers can run `ug usage --all` to see every limit that applies to them.
 | Design (per-project services + per-project budget, per-user limits keep identity) | Confirmed by Unity Gateway engineering |
 | Module and example: `terraform fmt`, `terraform validate` | Pass (Terraform 1.10, provider 1.145.0) |
 | Module plan logic: `terraform test` with mocked providers (`modules/project-budget/tests/`) | Pass: names, tags, grants, alert order, overrides, daily period, preconditions |
-| `include_external_spend` and `time_period = "DAY"` in Terraform | In the provider schema (1.141.0 / 1.143.0); not yet tested end to end |
-| Budget Manager via `databricks_access_control_rule_set` on a budget | Not yet tested; the provider docs list other object types |
-| Email and Block actions on the same threshold | Not yet tested; set `email_on_block = false` if the API rejects it |
-| Pilot tests 1–8 | Not yet run |
+| Live `terraform apply` of the example (one project, personal tiers) | Pass (AWS, provider 1.146.0, December 2026): 9 resources created; a second plan is clean except for override rounding (see Things to know) |
+| `include_external_spend` and `time_period = "DAY"` in Terraform | Pass: the budget API reads back `include_external_spend: true` and the `DAY` threshold |
+| Budget Manager via `databricks_access_control_rule_set` on a budget | Pass: the rule set reads back `roles/budget.manager` |
+| Email and Block actions on the same threshold | Pass: the API accepts and stores both actions on the project-total threshold |
+| `check_setup.py` against real resources | Pass: no `UNBUDGETED` or `OVERLAP` for the project and personal services |
+| Pilot test 1 (member, hosted model) | Pass: 200 |
+| Pilot test 3 (per-user block) | Pass for one identity: the per-user daily limit ($0.005) blocked after about 65 calls with `403 PERMISSION_DENIED`, naming the budget and limit. Member B still getting 200 not yet tested |
+| Pilot test 5 (scopes don't overlap) | Pass for one identity: while blocked on the project service, the same user still got 200 on the shared (personal-tier) service |
+| Pilot tests 2, 4, 6, 7, 8 | Not yet run (need an external provider service, a second identity to reach the project total, and a service with guardrails / rate limits / an inference table) |

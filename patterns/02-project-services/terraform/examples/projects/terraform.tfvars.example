@@ -14,8 +14,10 @@ workspace_ids          = []
 include_external_spend = true
 
 # ---------------------------------------------------------------------------
-# Approved routes, defined once. Find hosted model names with:
-#   databricks ai-gateway list-model-services --parent schemas/system.ai
+# Approved routes, defined once. A route points at a *model*, not a service: the system.ai service
+# claude-sonnet-5 routes to models/system.ai.databricks-claude-sonnet-5. Find the model name with:
+#   databricks ai-gateway get-model-service model-services/system.ai.<service> -o json
+#   (config.routing.destinations[].pay_per_token_config.model)
 # ---------------------------------------------------------------------------
 model_routes = {
   "claude-sonnet" = {

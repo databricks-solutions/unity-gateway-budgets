@@ -115,6 +115,10 @@ def evaluate(services: list[Service], budgets: list[Budget], workspace_id: int, 
                                    f"'{principal}' can call the provider directly, outside any model-service budget"))
 
     for b in project_budgets:
+        # A budget limited to other workspaces can't match anything here; in a shared account
+        # these would otherwise all show up as orphans.
+        if b.workspace_ids and workspace_id not in b.workspace_ids:
+            continue
         if not any(budget_matches(s, b, workspace_id) for s in services):
             out.append(Finding("INFO", "ORPHAN_BUDGET", b.name,
                                f"no scanned service matches {project_tag_key} in {b.tags[project_tag_key]}"))

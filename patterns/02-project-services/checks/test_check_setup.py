@@ -63,6 +63,12 @@ def test_alert_only_budget_and_orphan():
     assert ("ORPHAN_BUDGET", "ug-project-0777") in got
 
 
+def test_budget_for_another_workspace_is_not_an_orphan():
+    elsewhere = Budget(id="b7", name="ug-project-0888", tags={"project": ["0888"]}, workspace_ids=[999],
+                       include_external_spend=True, blocks=True)
+    assert codes(run([svc("c.s.prj-0421-gpt", {"project": "0421"})], [P0421, elsewhere])) == []
+
+
 def test_broad_or_inherited_execute_on_project_service():
     services = [
         svc("c.s.prj-0421-a", {"project": "0421"}, execute={"account users": None}),
