@@ -68,7 +68,7 @@ patterns/
 - A Databricks account with Unity Catalog and Unity Gateway.
 - **Account admin** to create budgets and account groups.
 - Python 3.10+ and the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/) for the
-  scripts; Terraform ≥ 1.5 with the Databricks provider ≥ 1.146.0 for pattern 2.
+  scripts; Terraform ≥ 1.5 with the Databricks provider ≥ 1.143.0 for pattern 2.
 
 ## Tests
 
@@ -77,6 +77,7 @@ python -m venv .venv && .venv/bin/pip install databricks-sdk pyyaml pytest
 (cd patterns/01-tiered-elevation && TIERS_CONFIG=config/tiers.example.yaml ../../.venv/bin/python tests/test_escalation.py)
 (cd patterns/02-project-services/checks && ../../../.venv/bin/python -m pytest -q)
 (cd patterns/02-project-services/terraform/examples/projects && terraform init -backend=false && terraform validate)
+(cd patterns/02-project-services/terraform/modules/project-budget && terraform init -backend=false && terraform test)
 ```
 
 ## Authors

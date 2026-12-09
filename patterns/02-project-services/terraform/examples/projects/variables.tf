@@ -101,11 +101,11 @@ variable "personal" {
     monthly per-user limit; the highest applies.
   EOT
   type = object({
-    services              = list(string)
+    services               = list(string)
     base_monthly_limit_usd = number
-    daily_limit_usd       = optional(number)
-    tier_groups           = optional(map(number), {})
-    budget_managers       = optional(list(string), [])
+    daily_limit_usd        = optional(number)
+    tier_groups            = optional(map(number), {})
+    budget_managers        = optional(list(string), [])
   })
   default = null
 }

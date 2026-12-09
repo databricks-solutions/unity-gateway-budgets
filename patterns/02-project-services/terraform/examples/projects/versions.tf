@@ -4,7 +4,7 @@ terraform {
   required_providers {
     databricks = {
       source  = "databricks/databricks"
-      version = ">= 1.146.0"
+      version = ">= 1.143.0"
     }
   }
 }

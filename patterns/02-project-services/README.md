@@ -50,8 +50,8 @@ identity, so per-user limits inside a project work today. The trade-off is more 
     services run with the owner's privileges, and the creator becomes the owner.
 - The project group is an **account-level** group, assigned to the workspace, with `USE CATALOG`
   and `USE SCHEMA` on the parent catalog and schema.
-- Terraform ≥ 1.5 and the Databricks provider **≥ 1.146.0** (the first release whose
-  `databricks_budget` has `include_external_spend` and daily per-user thresholds).
+- Terraform ≥ 1.5 and the Databricks provider **≥ 1.143.0** (`databricks_budget` gained
+  `include_external_spend` in 1.141.0 and the `DAY` period in 1.143.0).
 
 ## Tag scheme
 
@@ -112,6 +112,8 @@ for each member, $800 for Bob, an 80% warning email to the owner, and Budget Man
 | `budget_managers`, `budget_viewers`, `account_id` | `[]` | `users/<email>`, `groups/<name>`, `servicePrincipals/<app-id>` |
 
 Outputs: `model_services` (alias → full name), `budget_id`, `budget_display_name`, `tags`.
+
+Offline plan tests with mocked providers: `cd terraform/modules/project-budget && terraform init -backend=false && terraform test`.
 
 ### Without Terraform
 
@@ -230,8 +232,9 @@ Developers can run `ug usage --all` to see every limit that applies to them.
 | Item | Status |
 |---|---|
 | Design (per-project services + per-project budget, per-user limits keep identity) | Confirmed by Unity Gateway engineering |
-| Module and example: `terraform validate` | Pending (see the repository README) |
-| `include_external_spend` and `time_period = "DAY"` in Terraform | In the provider schema from 1.146.0; not yet tested end to end |
+| Module and example: `terraform fmt`, `terraform validate` | Pass (Terraform 1.10, provider 1.145.0) |
+| Module plan logic: `terraform test` with mocked providers (`modules/project-budget/tests/`) | Pass: names, tags, grants, alert order, overrides, daily period, preconditions |
+| `include_external_spend` and `time_period = "DAY"` in Terraform | In the provider schema (1.141.0 / 1.143.0); not yet tested end to end |
 | Budget Manager via `databricks_access_control_rule_set` on a budget | Not yet tested; the provider docs list other object types |
 | Email and Block actions on the same threshold | Not yet tested; set `email_on_block = false` if the API rejects it |
 | Pilot tests 1–8 | Not yet run |

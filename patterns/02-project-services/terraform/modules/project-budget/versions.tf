@@ -4,9 +4,9 @@ terraform {
   required_providers {
     databricks = {
       source = "databricks/databricks"
-      # 1.146.0 is the first release whose databricks_budget schema has
-      # include_external_spend and time_period = "DAY".
-      version               = ">= 1.146.0"
+      # 1.143.0: first release whose databricks_budget has include_external_spend (1.141.0)
+      # and the DAY time period (1.143.0).
+      version               = ">= 1.143.0"
       configuration_aliases = [databricks.workspace, databricks.account]
     }
   }
