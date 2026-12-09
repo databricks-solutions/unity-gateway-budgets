@@ -1,195 +1,93 @@
-# Unity AI Gateway Budget Governance Kit
+# Unity Gateway budgets: patterns for governing AI spend
 
-Two patterns for governing AI spend on Databricks **Unity AI Gateway** budgets:
+Reusable patterns, Terraform and tooling for controlling AI spend with
+[Unity Gateway budgets](https://docs.databricks.com/aws/en/ai-gateway/budgets) (formerly Unity AI
+Gateway). Every pattern relies on the gateway's native budget enforcement: a request over a limit is
+blocked by the gateway itself, and nothing sits in the request path.
 
-1. **Tiered per-user budgets with governed elevation.** Everyone starts on a default
-   per-user ceiling. A user who hits it asks for more in an app, a steward approves, and the
-   user is moved to a higher tier. Ships as a Databricks App, a reconcile job, and Delta tables.
-2. **Project-based budgets with RBAC roles.** Each project is an assumable role (an account
-   group). Spend made under the role counts against the **project's** allowance, and that
-   allowance is shared by everyone who assumes the role, separate from each person's own budget.
-   This is configuration only: no app is needed.
-
-Both rely on the gateway's native budget block (HTTP 403 at the ceiling). Nothing sits in the
-request path, so model calls aren't slowed down.
+| Pattern | Use it for | What you deploy |
+|---|---|---|
+| [1. Tiered per-user budgets with governed elevation](patterns/01-tiered-elevation/README.md) | Personal limits (for example Base / Pro / Max), with a request-and-approve flow to move up a tier | A Databricks App, a reconcile job and Delta tables |
+| [2. Project budgets with per-project model services](patterns/02-project-services/README.md) **(recommended for projects)** | A total per project, team or cost center, plus a limit per person inside it | A Terraform module and read-only checks |
+| [3. Project budgets with RBAC roles](patterns/03-project-rbac-roles/README.md) (fallback) | A shared pool per project when you can't create services per project | Configuration only |
 
 ## Which pattern do I need?
 
 | You want to... | Use |
 |---|---|
-| Cap each person's spend, with an approval flow to raise it | [Tiered elevation](docs/TIERED_ELEVATION.md) |
-| Give a project or team one pooled allowance that many people draw from | [Project budgets with RBAC](docs/PROJECT_BUDGETS_RBAC.md) |
-| Keep someone's personal spend separate from their project spend | [Project budgets with RBAC](docs/PROJECT_BUDGETS_RBAC.md) |
-| Both | They combine: the per-user default and tier overrides apply to calls made without a role; project overrides apply to calls made under a role |
+| Cap each person's spend, with an approval flow to raise it | Pattern 1 |
+| Give each project one total that its members draw from | Pattern 2 |
+| Also limit each person *inside* a project | Pattern 2 (pattern 3 can't: the role replaces the person's identity) |
+| Keep someone's personal spend separate from their project spend | Pattern 2, with personal and project services tagged differently |
+| Let a person work on two projects at the same time | Pattern 2 (pattern 3 allows one role per session) |
+| Avoid creating services per project | Pattern 3 |
+| Personal tiers *and* project budgets | Pattern 1 (or the personal budget in pattern 2's example) for shared services, plus pattern 2 for project services |
 
-## How it works
+## How Unity Gateway budgets work
 
-### 1. Tiered per-user elevation
+The patterns build on these rules. Check the [budgets documentation](https://docs.databricks.com/aws/en/ai-gateway/budgets)
+for the current state.
 
-```mermaid
-flowchart LR
-    U["User"] -->|"call"| MS["Shared model service<br/>(one budget: default + per-group overrides)"]
-    MS -. "403 at ceiling" .-> U
-    U -->|"request more"| APP["Budget app<br/>(user + approver views)"]
-    APP -->|"steward approves"| G["Add user to next<br/>override group"]
-    G -. "raises ceiling" .-> MS
-    U -.->|"fallback while pending"| BASE["Base model service<br/>(unbudgeted)"]
-```
-
-- One model service and one budget with a default per-user limit plus higher limits for override
-  groups (the highest applies).
-- Elevation **adds** the user to the next override group through the account SCIM API, so
-  nothing has to be removed to enforce a limit.
-- An unbudgeted base service keeps people working while a request is pending.
-- Full design, API list and runbook: [docs/TIERED_ELEVATION.md](docs/TIERED_ELEVATION.md) and
-  [demo/README.md](demo/README.md).
-
-### 2. Project budgets with RBAC roles
-
-```mermaid
-flowchart LR
-    P1["Person A"] -->|"assume role"| R["Role: project_alpha<br/>(account group)"]
-    P2["Service principal"] -->|"assume_group"| R
-    R -->|"call as the role"| MS["Tagged model service"]
-    MS --> B["Budget: override for project_alpha<br/>= project allowance (one shared pool)"]
-```
-
-- Users and service principals get the **Assume** permission on the project group. They should
-  **not** be members of it: membership turns the project's override into a personal ceiling.
-- The gateway records the role as the caller (`requester` = the group, `requester_type` =
-  `USER_GROUP`). The budget applies the role's override, and everyone who assumes the role
-  shares one pool.
-- The person behind each call is kept in `system.access.audit` (`run_by`).
-- Setup, rules and validated results: [docs/PROJECT_BUDGETS_RBAC.md](docs/PROJECT_BUDGETS_RBAC.md).
-  Monitoring queries: [sql/03_project_budget_queries.sql](sql/03_project_budget_queries.sql).
+- **Scope.** A budget with resource type Unity Gateway is scoped by workspaces and by **model-service
+  tags**. Request tags (`Databricks-Ai-Gateway-Request-Tags`) don't affect which budget a request
+  counts toward. A budget with no filter counts everything, including Genie.
+- **Budgets are additive.** A request counts toward every budget whose scope matches, and each
+  budget enforces its own thresholds. Keep scopes that shouldn't overlap on different tags.
+- **Thresholds.** Up to 4 shared thresholds per period; only the highest shared threshold can block,
+  the others alert. Per-user thresholds apply to each caller and can be daily (reset 00:00 UTC)
+  and/or monthly (reset 00:00 UTC on the 1st). Shared and per-user thresholds in one budget both
+  apply to every request.
+- **Overrides.** Per-user thresholds can be overridden for users, groups or service principals; if
+  several apply, the highest wins. Overrides don't expire and never lift a shared threshold. Up to
+  100 per budget.
+- **External providers.** Spend on external model providers counts only if the budget was created
+  with "Include external model providers" **and** an account admin enabled the "External Model Spend
+  in Budgets" preview. Custom providers have no list price, so their spend doesn't count
+  ([cost observability](https://docs.databricks.com/aws/en/ai-gateway/cost-observability)).
+- **Not a hard cap.** Enforcement uses a near-real-time cost estimate, so a small overspend is
+  possible and requests already running finish.
+- **Scope is immutable.** Workspaces, tags and the external-providers option can't be changed after a
+  budget is created.
+- **Delegation.** Budget Manager and Budget Viewer can be granted per budget
+  ([budget permissions](https://docs.databricks.com/aws/en/admin/account-settings/budget-permissions)).
+  Budget Managers who aren't account admins use the Budget API.
+- **Limits.** 1,000 budgets per account.
+- **At scale.** See [Manage Unity Gateway budgets at scale](https://docs.databricks.com/aws/en/ai-gateway/operate-budgets).
 
 ## Repository layout
 
-| Path | What it is |
-|---|---|
-| `app/serve.py` | FastAPI Databricks App: role-aware UI plus JSON APIs (`/api/me`, `/api/usage`, `/api/request-elevation`, `/api/approvals`, ...) |
-| `app/static/index.html` | Single-page UI with the user view and the approver view |
-| `app/budget/` | Config loader, elevation state machine, account-group membership, Delta store, notifications, spend reader |
-| `app/core/` | Account client, caller identity, system-table readers |
-| `jobs/reconcile_tiers.py` | Scheduled backstop: notifies over-budget users and clears stale state |
-| `config/tiers.example.yaml` | Configuration template (copy to `config/tiers.yaml`, which is gitignored) |
-| `app.yaml` | Databricks Apps manifest |
-| `sql/01_endpoint_and_budget.sql` | Model service, budget and override setup notes |
-| `sql/02_approvals_audit.sql` | DDL for the kit's Delta tables |
-| `sql/03_project_budget_queries.sql` | System-table queries for project budgets (spend per role, who acted as the role, billing) |
-| `sql/04_usage_by_model.sql` | Per-user usage by model with estimated USD |
-| `demo/` | Demo runbook and scripts (budget-aware client, cost generators) |
-| `docs/` | Design write-ups for both patterns |
-| `tests/` | Offline logic tests |
-
-## Prerequisites
-
-- A Databricks workspace with Unity AI Gateway and Unity Catalog.
-- **Account admin** to create budgets and account groups (and, for pattern 1, the account
-  service principal that manages override-group membership).
-- **Workspace admin** to assign groups and service principals to the workspace.
-- A catalog or schema where you can create model services and grant on them.
-- For pattern 2: the **RBAC** preview turned on for the account and the workspace.
-- Python 3.10+ and the Databricks CLI (OAuth login: `databricks auth login`).
-
-## Quick start
-
-### Pattern 1: tiered elevation app
-
-Use an account profile (`<acct-profile>`) and a workspace profile (`<profile>`), both OAuth.
-
-**1. Account groups (account console or `databricks account groups create`).** Keep access and
-spend limits in separate groups:
-
-| Group | Purpose | Gets |
-|---|---|---|
-| `<users-group>` | Who may use the kit | Workspace assignment, model access, app access (steps 4 and 7) |
-| `<tier-2-group>`, `<tier-3-group>` | Higher spend limits only | Nothing but a budget override. Not assigned to the workspace, no grants; approvals fill them |
-| `<stewards-group>` | Who may approve | Membership only; the app checks it |
-
-Because tier groups carry no grants, an approval can only raise a spend limit, never widen access.
-
-**2. Model services and tag.** Create a budgeted shared service and an unbudgeted base service
-in `<catalog>.<schema>`, then tag only the shared one (for example `budget_kit_scope=tiered`):
-
-```bash
-databricks api post "/api/2.1/unity-catalog/model-services?parent=schemas/<catalog>.<schema>&model_service_id=<shared-service>" \
-  --json '{"config":{"routing":{"destinations":[{"name":"primary","destination_type":"DESTINATION_TYPE_PAY_PER_TOKEN_FOUNDATION_MODEL","traffic_percentage":100,"pay_per_token_config":{"model":"models/system.ai.<model>"}}]}}}' -p <profile>
-databricks api post /api/2.1/unity-catalog/entity-tag-assignments -p <profile> \
-  --json '{"entity_type":"model-services","entity_name":"<catalog>.<schema>.<shared-service>","tag_key":"<tag-key>","tag_value":"<tag-value>"}'
+```
+patterns/
+  01-tiered-elevation/     Databricks App + reconcile job for tiered per-user budgets
+  02-project-services/     Terraform module, example, checks and monitoring SQL
+  03-project-rbac-roles/   Setup guide and monitoring SQL for role-based project budgets
 ```
 
-Pick a tag no other budget filters on, and check that the new service has no tags that an
-existing budget already matches.
+## Requirements
 
-**3. Budget (account level).** Unity AI Gateway budget filtered on the workspace and the tag:
-a per-user alert with `BLOCK_USAGE` at the tier-1 amount, and `principal_overrides` for the
-tier groups (their account group IDs). A `BLOCK_USAGE` action must not have a `target`.
-
-**4. User access.** Assign `<users-group>` to the workspace with the **User** permission and the
-**Consumer access** entitlement (`workspace-consume`). Grant it `USE CATALOG`, `USE SCHEMA` and
-`EXECUTE` on both services. Onboarding a user is then a single step: add them to `<users-group>`.
-
-**5. Account service principal for group membership.** Create an account SP, give it the
-**Group manager** role on the tier groups only (not account admin), create an OAuth secret,
-and store `account_sp_client_id` and `account_sp_client_secret` in a workspace secret scope.
-
-**6. Tables.** Run `sql/02_approvals_audit.sql` with `{{catalog}}` and `{{schema}}` filled in.
-
-**7. App.** Create the app with a SQL warehouse resource (`CAN_USE`), then grant the app's
-service principal:
-
-| On | Privileges |
-|---|---|
-| `<catalog>` / `<catalog>.<schema>` | `USE CATALOG` / `USE SCHEMA` |
-| The four kit tables | `SELECT`, `MODIFY` |
-| `system` / `system.ai_gateway` / `system.ai_gateway.usage` | `USE CATALOG` / `USE SCHEMA` / `SELECT` |
-| The secret scope | `READ` |
-
-Give `<users-group>` `CAN_USE` on the app. Fill in `config/tiers.yaml` (from
-`config/tiers.example.yaml`) and the placeholders in `app.yaml`, then upload and deploy:
-
-```bash
-databricks workspace import-dir <local-dir> <workspace-path> --overwrite -p <profile>
-databricks apps deploy <app-name> --source-code-path <workspace-path> -p <profile>
-```
-
-`config/tiers.yaml` is gitignored, and `databricks sync` skips gitignored files, so upload
-with `import-dir` (or the deployed app has no config).
-
-**8. Reconcile job (optional).** A serverless `spark_python_task` running
-`jobs/reconcile_tiers.py` with `--warehouse-id`, `--config`, `--account-id`,
-`--account-secret-scope` and `--account-host`. Create it paused for demos.
-
-Then follow the end-to-end walkthrough in [demo/README.md](demo/README.md).
-
-### Pattern 2: project budgets with RBAC
-
-No code to deploy. Follow the setup steps in
-[docs/PROJECT_BUDGETS_RBAC.md](docs/PROJECT_BUDGETS_RBAC.md):
-
-1. Create an account group per project and assign it to the workspace.
-2. Grant **Assume** on the group to the people or service principals who work on the project.
-3. Grant the group `USE CATALOG`, `USE SCHEMA` and `EXECUTE` on the model service, and tag the
-   service.
-4. Create a budget filtered on that tag, with an override per project group.
-5. Call as the role: `databricks auth login` and pick the role in the browser, or for a service
-   principal add `assume_group=<group-id>` to its M2M token request.
-
-## Configuration
-
-All deployment-specific values live in `config/tiers.yaml` (gitignored) and `app.yaml`. Nothing
-workspace-specific is committed. See [config/tiers.example.yaml](config/tiers.example.yaml)
-for every field. Keep each tier's `threshold_usd` in sync with the budget's default and override
-amounts.
+- A Databricks account with Unity Catalog and Unity Gateway.
+- **Account admin** to create budgets and account groups.
+- Python 3.10+ and the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/) for the
+  scripts; Terraform ≥ 1.5 with the Databricks provider ≥ 1.146.0 for pattern 2.
 
 ## Tests
 
 ```bash
-TIERS_CONFIG=config/tiers.example.yaml ./.venv/bin/python tests/test_escalation.py
+python -m venv .venv && .venv/bin/pip install databricks-sdk pyyaml pytest
+(cd patterns/01-tiered-elevation && TIERS_CONFIG=config/tiers.example.yaml ../../.venv/bin/python tests/test_escalation.py)
+(cd patterns/02-project-services/checks && ../../../.venv/bin/python -m pytest -q)
+(cd patterns/02-project-services/terraform/examples/projects && terraform init -backend=false && terraform validate)
 ```
 
-## Disclaimer
+## Authors
 
-- The codebase provided is intended to aid in getting started and may not be production-ready. The code does not have any guarantees/warantees/support. Use it at your own risk.
-- This repo contains AI generated elements.
+Karthik Subbarao and Javier Poveda Panter, Databricks.
+
+## License and disclaimer
+
+© 2026 Databricks, Inc. All rights reserved. Use is subject to the [Databricks License](LICENSE.md).
+See [NOTICE.md](NOTICE.md) for third-party components and support.
+
+- This code is provided to help you get started and may not be production-ready. It comes with no
+  warranty or support. Use it at your own risk, and test it in a non-production account first.
+- This repository contains AI-generated elements.

@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 
 HOST = os.environ["DATABRICKS_HOST"].rstrip("/")
-SERVICE = os.environ.get("SERVICE", "internal_ai_services.shared.common_tier_model_service")
+SERVICE = os.environ.get("SERVICE", "main.shared.common_tier_model_service")
 PROFILE = os.environ.get("DATABRICKS_CONFIG_PROFILE", "DEFAULT")
 MAX_CALLS = 80
 MAX_TOKENS = 2048

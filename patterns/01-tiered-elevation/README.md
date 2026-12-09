@@ -1,9 +1,9 @@
-# UAG Tiered Budget Elevation Kit
+# Pattern 1: Tiered per-user budgets with governed elevation
 
-Per-user AI spend tiers with a governed elevation workflow on Unity AI Gateway (UAG),
-built on UAG per-group budget overrides.
+Per-user AI spend tiers with a governed elevation workflow on Unity Gateway,
+built on Unity Gateway per-group budget overrides.
 
-A single UAG budget can carry a default per-user limit plus higher limits ("overrides")
+A single Unity Gateway budget can carry a default per-user limit plus higher limits ("overrides")
 for specific groups. If a user belongs to several override groups, the highest one applies.
 This kit turns that into tiers: everyone shares one budgeted model endpoint, and "getting
 more budget" means being added to the next override group, which raises that user's ceiling
@@ -25,7 +25,7 @@ notified of the decision. The app has a user view and an approver view.
 
 | Layer | Mechanism | Owner |
 |---|---|---|
-| Effective ceiling | one UAG budget with a default limit plus per-group overrides; a 403 block fires at the user's ceiling | UAG (native) |
+| Effective ceiling | one Unity Gateway budget with a default limit plus per-group overrides; a 403 block fires at the user's ceiling | Unity Gateway (native) |
 | Which tier you are in | UC account-group membership in the budget's override groups (highest applies) | Unity Catalog |
 | Never fully cut off | a separate base endpoint (unbudgeted) granted to all users | Unity Catalog |
 | Notify | on a block the user is notified in the app inbox (Slack mirror optional), with usage and a link | this kit |
@@ -40,7 +40,7 @@ flowchart TB
         C["Databricks OAuth identity only"]
     end
 
-    subgraph gw["Unity AI Gateway"]
+    subgraph gw["Unity Gateway"]
         direction TB
         B["ONE budget<br/>default $1, override $2 (power), override $4 (super)"]
         MS["common_tier_model_service<br/>(granted to ALL users)"]
@@ -125,12 +125,12 @@ The kit is config-driven. The names below are examples; put your own in `config/
 
 | Thing | Example value |
 |---|---|
-| Shared endpoint | `internal_ai_services.shared.common_tier_model_service` (Claude Opus 4.8, all users) |
-| Base endpoint | `internal_ai_services.shared.base_model_service` (unbudgeted, all users, fallback) |
+| Shared endpoint | `main.shared.common_tier_model_service` (Claude Opus 4.8, all users) |
+| Base endpoint | `main.shared.base_model_service` (unbudgeted, all users, fallback) |
 | Budget | `ai_tier_budget`: default $1, override $2 (`power_users`), $4 (`super_users`) |
 | Override groups | `power_users` (tier-2), `super_users` (tier-3) |
 | Approver group | `budget_stewards` |
-| Kit Delta tables | `internal_ai_services.budget_override.{user_tier, approvals, tier_audit, notifications}` |
+| Kit Delta tables | `main.budget_override.{user_tier, approvals, tier_audit, notifications}` |
 | App | `uag-budget-governance-common` (FastAPI, binds `$DATABRICKS_APP_PORT`) |
 | Account SP for SCIM | a dedicated account service principal, group-manager on the override groups |
 | Reconcile job | `uag-budget-reconcile-common` |
@@ -164,10 +164,95 @@ deployment-specific. Set them in `app.yaml` and `config/tiers.yaml`; do not comm
 | `sql/02_approvals_audit.sql` | Delta table DDL |
 | `tests/test_escalation.py` | offline logic tests |
 
+## Prerequisites
+
+- A Databricks workspace with Unity Gateway and Unity Catalog.
+- **Account admin** to create budgets and account groups (and, for pattern 1, the account
+  service principal that manages override-group membership).
+- **Workspace admin** to assign groups and service principals to the workspace.
+- A catalog or schema where you can create model services and grant on them.
+- Python 3.10+ and the Databricks CLI (OAuth login: `databricks auth login`).
+
+## Quick start
+
+Use an account profile (`<acct-profile>`) and a workspace profile (`<profile>`), both OAuth.
+
+**1. Account groups (account console or `databricks account groups create`).** Keep access and
+spend limits in separate groups:
+
+| Group | Purpose | Gets |
+|---|---|---|
+| `<users-group>` | Who may use the kit | Workspace assignment, model access, app access (steps 4 and 7) |
+| `<tier-2-group>`, `<tier-3-group>` | Higher spend limits only | Nothing but a budget override. Not assigned to the workspace, no grants; approvals fill them |
+| `<stewards-group>` | Who may approve | Membership only; the app checks it |
+
+Because tier groups carry no grants, an approval can only raise a spend limit, never widen access.
+
+**2. Model services and tag.** Create a budgeted shared service and an unbudgeted base service
+in `<catalog>.<schema>`, then tag only the shared one (for example `budget_kit_scope=tiered`):
+
+```bash
+databricks api post "/api/2.1/unity-catalog/model-services?parent=schemas/<catalog>.<schema>&model_service_id=<shared-service>" \
+  --json '{"config":{"routing":{"destinations":[{"name":"primary","destination_type":"DESTINATION_TYPE_PAY_PER_TOKEN_FOUNDATION_MODEL","traffic_percentage":100,"pay_per_token_config":{"model":"models/system.ai.<model>"}}]}}}' -p <profile>
+databricks api post /api/2.1/unity-catalog/entity-tag-assignments -p <profile> \
+  --json '{"entity_type":"model-services","entity_name":"<catalog>.<schema>.<shared-service>","tag_key":"<tag-key>","tag_value":"<tag-value>"}'
+```
+
+Pick a tag no other budget filters on, and check that the new service has no tags that an
+existing budget already matches.
+
+**3. Budget (account level).** Unity Gateway budget filtered on the workspace and the tag:
+a per-user alert with `BLOCK_USAGE` at the tier-1 amount, and `principal_overrides` for the
+tier groups (their account group IDs). A `BLOCK_USAGE` action must not have a `target`.
+
+**4. User access.** Assign `<users-group>` to the workspace with the **User** permission and the
+**Consumer access** entitlement (`workspace-consume`). Grant it `USE CATALOG`, `USE SCHEMA` and
+`EXECUTE` on both services. Onboarding a user is then a single step: add them to `<users-group>`.
+
+**5. Account service principal for group membership.** Create an account SP, give it the
+**Group manager** role on the tier groups only (not account admin), create an OAuth secret,
+and store `account_sp_client_id` and `account_sp_client_secret` in a workspace secret scope.
+
+**6. Tables.** Run `sql/02_kit_tables.sql` with `{{catalog}}` and `{{schema}}` filled in.
+
+**7. App.** Create the app with a SQL warehouse resource (`CAN_USE`), then grant the app's
+service principal:
+
+| On | Privileges |
+|---|---|
+| `<catalog>` / `<catalog>.<schema>` | `USE CATALOG` / `USE SCHEMA` |
+| The four kit tables | `SELECT`, `MODIFY` |
+| `system` / `system.ai_gateway` / `system.ai_gateway.usage` | `USE CATALOG` / `USE SCHEMA` / `SELECT` |
+| The secret scope | `READ` |
+
+Give `<users-group>` `CAN_USE` on the app. Fill in `config/tiers.yaml` (from
+`config/tiers.example.yaml`) and the placeholders in `app.yaml`, then upload and deploy:
+
+```bash
+databricks workspace import-dir <local-dir> <workspace-path> --overwrite -p <profile>
+databricks apps deploy <app-name> --source-code-path <workspace-path> -p <profile>
+```
+
+`config/tiers.yaml` is gitignored, and `databricks sync` skips gitignored files, so upload
+with `import-dir` (or the deployed app has no config).
+
+**8. Reconcile job (optional).** A serverless `spark_python_task` running
+`jobs/reconcile_tiers.py` with `--warehouse-id`, `--config`, `--account-id`,
+`--account-secret-scope` and `--account-host`. Create it paused for demos.
+
+Then follow the end-to-end walkthrough in [demo/README.md](demo/README.md).
+
+## Tests
+
+```bash
+cd patterns/01-tiered-elevation
+TIERS_CONFIG=config/tiers.example.yaml python tests/test_escalation.py
+```
+
 ## Configuration (`config/tiers.yaml`)
 
 ```yaml
-catalog: internal_ai_services
+catalog: main
 schema:  budget_override
 spend:
   source: usage_tokens
@@ -186,7 +271,7 @@ detection matches the native block.
 
 - Per-group budget overrides let one budget carry a default plus higher per-group limits
   (highest applies). That is what lets one endpoint and one budget serve tiers, and it is the
-  documented fix to UAG's earlier "uniform per-user only" limitation.
+  documented fix to Unity Gateway's earlier "uniform per-user only" limitation.
 - The native budget block works and returns a clean 403 that names the budget, which makes it
   a good real-time elevation trigger (the client catches the 403).
 - `external_model_spend` covers external (BYOK) providers only. Databricks-hosted pay-per-token
@@ -211,7 +296,7 @@ detection matches the native block.
 - Run the demo: see `demo/README.md`.
 - Approve or deny: open the app root (SSO), pending requests, review, Approve or Deny (stewards
   only).
-- Audit trail: `SELECT * FROM internal_ai_services.budget_override.tier_audit ORDER BY changed_at DESC`.
+- Audit trail: `SELECT * FROM main.budget_override.tier_audit ORDER BY changed_at DESC`.
 - Change thresholds: update the budget's default and override amounts and the `threshold_usd`
   values in `config/tiers.yaml`, then redeploy.
 - Pause or resume automation: pause or unpause the reconcile job schedule.

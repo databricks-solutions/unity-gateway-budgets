@@ -12,7 +12,7 @@ os.environ.setdefault("TIERS_CONFIG", "config/tiers.yaml")
 from app.budget.config import load_config          # noqa: E402
 from app.budget.escalation import Escalator          # noqa: E402
 
-CFG = load_config("config/tiers.yaml")
+CFG = load_config()  # honours TIERS_CONFIG
 G2, G3 = CFG.tiers[1].group, CFG.tiers[2].group
 
 

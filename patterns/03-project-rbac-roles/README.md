@@ -1,8 +1,12 @@
-# Project-Based AI Budgets with Unity AI Gateway and RBAC Roles
+# Pattern 3: Project budgets with RBAC roles
+
+> **Fallback pattern.** Prefer [pattern 2 (per-project model services)](../02-project-services/README.md):
+> it keeps each caller's identity, so you can limit each person inside a project. Use roles when you
+> can't create services per project, and a shared project pool is enough.
 
 ## The problem
 
-Unity AI Gateway budgets are per user by default. A user's month-to-date spend follows them
+Unity Gateway budgets are per user by default. A user's month-to-date spend follows them
 everywhere, and putting them in a higher override group only raises their personal ceiling. It
 does not give them a new allowance. So you can't say "this spend belongs to Project A and comes
 out of Project A's budget."
@@ -13,7 +17,7 @@ Make each project a **role**. In Databricks RBAC a role is backed by an account 
 assumes the role for a session, and while they hold it they act **as the role**: the role's
 permissions replace their own.
 
-Unity AI Gateway treats the assumed role as the caller:
+Unity Gateway treats the assumed role as the caller:
 
 - The budget applies the **role's** threshold, not the user's.
 - Spend under the role counts toward the **role's** total, and **everyone** who assumes the role
@@ -21,7 +25,7 @@ Unity AI Gateway treats the assumed role as the caller:
 - The same person can have several separate allowances: their own, Project A's, and Project B's.
   Which one applies depends only on the role they assume.
 
-<!-- DIAGRAM: user -> assume role (project group) -> Unity AI Gateway model service -> budget override for the project group -->
+<!-- DIAGRAM: user -> assume role (project group) -> Unity Gateway model service -> budget override for the project group -->
 
 ## How it works
 
@@ -30,7 +34,7 @@ Unity AI Gateway treats the assumed role as the caller:
 | Project role | An **account group** per project, for example `project_alpha` |
 | Who can use it | Users and service principals given the **Assume** permission on the group. They should **not** be members of it (see the rules below) |
 | Access | The group is granted `USE CATALOG`, `USE SCHEMA` and `EXECUTE` on the model service |
-| Project budget | A Unity AI Gateway budget scoped by a model-service tag, with a **per-user override for the project group** set to the project's monthly allowance |
+| Project budget | A Unity Gateway budget scoped by a model-service tag, with a **per-user override for the project group** set to the project's monthly allowance |
 | Personal budget | The budget's per-user default threshold. It applies whenever someone calls **without** a role |
 | Enforcement | The budget's native block. When the project's pool is used up, every caller in that role gets HTTP 403 `Budget "<name>" has reached its limit of $<project amount>` |
 
@@ -45,7 +49,7 @@ Unity AI Gateway treats the assumed role as the caller:
    `USE CATALOG`, `USE SCHEMA` and `EXECUTE` to the project group.
 5. **Tag the model service:** for example `budget_scope=projects`. Budget filters match
    **model-service tags**; request tags don't count.
-6. **Create the budget:** resource type Unity AI Gateway, filtered on that tag:
+6. **Create the budget:** resource type Unity Gateway, filtered on that tag:
    - Per-user default: the personal allowance outside any project (it can be `$0`).
    - Per-user override per project group: the project's monthly allowance, with Block on.
    - Optional shared threshold: a ceiling across all projects.
@@ -86,8 +90,14 @@ person, join it to the audit log's `run_by`.
   until it propagates.
 - **Budgets are near-real-time, not hard caps.** A small overspend can get through, and requests
   already running are not stopped.
-- **Limits:** a budget can have at most 20 per-user overrides (about 20 projects per budget). An
-  account can have at most 1,000 budgets.
+- **Limits:** a budget can have at most 100 per-user overrides, so about 100 projects per budget;
+  spread more projects over several budgets (for example one per business unit). An account can
+  have at most 1,000 budgets ([docs](https://docs.databricks.com/aws/en/ai-gateway/budgets)).
+- **No per-user limit inside a project.** The role replaces the person's identity, so every caller in
+  a project draws from one pool and a per-user threshold applies to the role as a whole. If you need
+  a limit per person inside a project, use [pattern 2](../02-project-services/README.md).
+- **Budget alert emails** were not observed to fire for a role in testing. Verify alerting before
+  relying on it.
 - **Check each model service with a role first.** In testing, a model service with a guardrail
   policy, rate limits and an inference table rejected role callers with `400 Invoker principal
   not found: <group>`, while a plain routing-only service worked. Make a test call as a role on

@@ -80,7 +80,7 @@ Step 5. Governance trail:
 
 ```bash
 databricks api post /api/2.0/sql/statements --json '{"warehouse_id":"<sql-warehouse-id>","wait_timeout":"50s",
- "statement":"SELECT changed_at, old_tier, new_tier, trigger, actor FROM internal_ai_services.budget_override.tier_audit ORDER BY changed_at DESC LIMIT 6"}' -p $P | jq -r '.result.data_array[][]'
+ "statement":"SELECT changed_at, old_tier, new_tier, trigger, actor FROM main.budget_override.tier_audit ORDER BY changed_at DESC LIMIT 6"}' -p $P | jq -r '.result.data_array[][]'
 ```
 
 This shows `tier-1 -> tier-1 (block, system)`, `tier-1 -> tier-1 (request, <user>)`, and
@@ -98,7 +98,7 @@ env -u DATABRICKS_TOKEN -u DATABRICKS_HOST ACCT_CID=$CID ACCT_SEC=$SEC python - 
 import os
 from app.budget.groups import GroupManager
 from databricks.sdk import AccountClient
-a = AccountClient(host="https://accounts.azuredatabricks.net", account_id="<account-id>",
+a = AccountClient(host="<account-console-host>", account_id="<account-id>",
                   client_id=os.environ["ACCT_CID"], client_secret=os.environ["ACCT_SEC"])
 g = GroupManager(["power_users", "super_users"], client=a)
 me = "<your-email>"
@@ -107,7 +107,7 @@ for grp in ["power_users", "super_users"]:
 print("reset to default $1")
 PY
 for t in approvals user_tier notifications; do
-  databricks api post /api/2.0/sql/statements --json "{\"warehouse_id\":\"<sql-warehouse-id>\",\"wait_timeout\":\"50s\",\"statement\":\"DELETE FROM internal_ai_services.budget_override.$t\"}" -p $P >/dev/null
+  databricks api post /api/2.0/sql/statements --json "{\"warehouse_id\":\"<sql-warehouse-id>\",\"wait_timeout\":\"50s\",\"statement\":\"DELETE FROM main.budget_override.$t\"}" -p $P >/dev/null
 done
 ```
 

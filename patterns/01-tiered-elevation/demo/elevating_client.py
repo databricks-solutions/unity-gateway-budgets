@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Budget-aware client - reports a 403 block to the governance app.
 
-Calls the shared model endpoint through Unity AI Gateway. When the budget blocks the
+Calls the shared model endpoint through Unity Gateway. When the budget blocks the
 call (HTTP 403 `Budget "…" reached its limit`), it reports the event to the app
 (`POST /api/events/budget-hit`) - which notifies the user (in-app + Slack) with their
 usage and a link to request elevation - then falls back to the base model so work
@@ -25,8 +25,8 @@ APP = os.environ["APP_URL"].rstrip("/")
 TOKEN = os.environ["DATABRICKS_TOKEN"]
 PRINCIPAL = os.environ["PRINCIPAL"]
 
-COMMON_SVC = os.environ.get("COMMON_SERVICE", "internal_ai_services.shared.common_tier_model_service")
-BASE_SVC = os.environ.get("BASE_SERVICE", "internal_ai_services.shared.base_model_service")
+COMMON_SVC = os.environ.get("COMMON_SERVICE", "main.shared.common_tier_model_service")
+BASE_SVC = os.environ.get("BASE_SERVICE", "main.shared.base_model_service")
 
 
 def _post(url, payload, timeout=120):

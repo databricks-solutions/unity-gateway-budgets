@@ -1,4 +1,4 @@
-"""Read client for Unity AI Gateway system tables.
+"""Read client for Unity Gateway system tables.
 
 Authoritative per-user spend comes from:
   - system.ai_gateway.external_model_spend  (USD, per identity, per tag; preferred)

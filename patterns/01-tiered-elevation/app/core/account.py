@@ -6,7 +6,8 @@ workspace SCIM. This builds an AccountClient authenticated as a dedicated accoun
 service principal that has the "group manager" role on the tier groups only.
 
 Credentials are resolved lazily from environment (never hardcoded):
-  ACCOUNT_HOST            account console host (default: https://accounts.azuredatabricks.net)
+  ACCOUNT_HOST            account console host (required): https://accounts.cloud.databricks.com (AWS),
+                          https://accounts.azuredatabricks.net (Azure) or https://accounts.gcp.databricks.com (GCP)
   DATABRICKS_ACCOUNT_ID   the account id
   ACCOUNT_SP_CLIENT_ID    dedicated account SP application id      (or via secret scope)
   ACCOUNT_SP_CLIENT_SECRET  its OAuth secret                        (or via secret scope)
@@ -49,7 +50,9 @@ def _creds() -> tuple[str, str]:
 
 @lru_cache(maxsize=1)
 def account_client() -> AccountClient:
-    host = os.environ.get("ACCOUNT_HOST", "https://accounts.azuredatabricks.net")
+    host = os.environ.get("ACCOUNT_HOST")
+    if not host or host.startswith("<"):
+        raise RuntimeError("ACCOUNT_HOST is not set: use your cloud's account console host (see app.yaml)")
     account_id = os.environ["DATABRICKS_ACCOUNT_ID"]
     client_id, client_secret = _creds()
     return AccountClient(

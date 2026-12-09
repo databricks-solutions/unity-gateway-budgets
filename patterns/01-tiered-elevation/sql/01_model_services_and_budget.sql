@@ -12,7 +12,7 @@
 --
 -- BUDGET (ACCOUNT-LEVEL object; Account Console > Settings > Budgets, or the account
 -- Budgets API - not SQL, and not reachable from a workspace-scoped login):
---   Budget: <one budget>  -> scope Unity AI Gateway
+--   Budget: <one budget>  -> scope Unity Gateway
 --       default per-user threshold ....... $1   (action: block usage)
 --       override group  <power_users> .... $2
 --       override group  <super_users> .... $4

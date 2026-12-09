@@ -19,8 +19,11 @@ env:
   # account API using a dedicated account SP (creds from the uag-budget secret scope).
   - name: DATABRICKS_ACCOUNT_ID
     value: "<your-databricks-account-id>"
+  # Account console host for your cloud:
+  #   AWS https://accounts.cloud.databricks.com | Azure https://accounts.azuredatabricks.net
+  #   GCP https://accounts.gcp.databricks.com
   - name: ACCOUNT_HOST
-    value: "https://accounts.azuredatabricks.net"
+    value: "<your-account-console-host>"
   - name: ACCOUNT_SP_SECRET_SCOPE
     value: "uag-budget"
   # Public URL of this app, used in notifications + links. Set to your app's URL.

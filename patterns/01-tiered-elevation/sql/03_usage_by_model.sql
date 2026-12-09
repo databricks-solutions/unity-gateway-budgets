@@ -21,6 +21,6 @@ SELECT
 FROM system.ai_gateway.usage
 WHERE requester = 'user@example.com'   -- set to the principal you want to inspect
   AND event_time >= date_trunc('month', current_timestamp())
-  AND service_name IN ('internal_ai_services.shared.common_tier_model_service')
+  AND service_name IN ('main.shared.common_tier_model_service')
 GROUP BY destination_model
 ORDER BY out_tok DESC;
