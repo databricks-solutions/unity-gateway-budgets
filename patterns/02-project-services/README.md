@@ -187,13 +187,22 @@ limit, and calls already running finish.
 A service principal used as a test identity needs the `workspace-access` entitlement in the workspace
 (an account-level assignment alone doesn't give it), plus USE CATALOG / USE SCHEMA on the parents.
 
+For test 7, call the provider service with the `Databricks-Model-Provider-Service:
+<catalog>.<schema>.<provider-service>` header (for Claude on Bedrock:
+`POST <workspace>/ai-gateway/anthropic/v1/messages`). Give the member USE SCHEMA on the provider
+schema for the test, so the denial shows that the missing `EXECUTE` is what stops them.
+
 ## Monitor
 
 `sql/monitoring.sql` has month-to-date usage per project and model, per person inside a project,
 failed calls, untagged services that look like project services, and direct calls to provider
-services. For a budget's own status, use the account console or the
+services, and external-provider spend per project and person. For a budget's own status, use the
+account console or the
 [Get budget spend status API](https://docs.databricks.com/api/budgets/v1/get-budget-spend-status).
-Developers can run `ug usage --all` to see every limit that applies to them.
+That API returns the **caller's own** spend against the per-user thresholds (and only a percentage
+for the shared threshold); there is no parameter for another user. Developers can call it, or run
+`ug usage --all` to see every limit that applies to them. For another person's external-provider
+spend, use `system.ai_gateway.external_model_spend` (query 6).
 
 ## Things to know
 
@@ -214,7 +223,10 @@ Developers can run `ug usage --all` to see every limit that applies to them.
   must be set on each project's services (the route catalog does this). Settings on the shared
   provider services are set once.
 - **Keep provider services closed.** Anyone with `EXECUTE` on a model provider service can call it
-  directly and bypass every model-service budget.
+  directly and bypass every model-service budget. In testing, a member with `EXECUTE` on the provider
+  got 200, and that spend didn't count toward the project budget; it showed in
+  `external_model_spend` without a project tag. Put provider services in their own schema and
+  grant `EXECUTE` only to the identity that owns the model services.
 - **Genie and AI Functions.** Genie spend counts toward budgets without a tag filter (or a
   `databricks-product: genie` budget), not toward project budgets.
 
@@ -223,11 +235,34 @@ Developers can run `ug usage --all` to see every limit that applies to them.
   that form; use whole cents.
 - **Changes take a few minutes to apply.** In testing, a raised threshold applied after about
   3 minutes and a new group membership (for `EXECUTE` through the project group) after about 7.
+  A direct `EXECUTE` grant to an existing group applied after about 25 seconds, and its revocation
+  within a minute.
 - **New workspaces need a few minutes.** Right after a workspace is created, Unity Gateway calls can
   return `404 METASTORE_DOES_NOT_EXIST` even though Unity Catalog works. It cleared after about
   10 minutes in testing.
 - **Older CLI versions don't show `include_external_spend`** on `databricks account budgets get`.
   Read the budget through the API (or the account console) to confirm it.
+
+### External providers (Amazon Bedrock)
+
+Tested with Claude Haiku 4.5 on the Amazon Bedrock (`bedrock-runtime`) provider type, authenticated
+with a Unity Catalog service credential.
+
+- **Target API type.** For Claude, set `native_api_types = ["anthropic/v1/messages"]` on the provider
+  service target and the route. Bedrock Converse and InvokeModel aren't managed API types: they only
+  work as passthrough (`forward_unmanaged_paths`), which isn't tracked or counted toward budgets.
+  Leave it off.
+- **Use inference profile IDs as the target model** (for example
+  `us.anthropic.claude-haiku-4-5-20251001-v1:0`). Spend is priced by the exact model ID; an ID
+  without a price doesn't count toward budgets, so check the provider service's pricing in Catalog
+  Explorer. Regional profiles are priced at the regional rate: the `us.` Haiku 4.5 profile was
+  priced at $1.10 / $5.50 per million input / output tokens.
+- **The IAM role** needs `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the
+  inference profile and on the foundation model in every region the profile routes to, and must be
+  self-assuming ([service credentials](https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-services/service-credentials)).
+  Validation failed for about 2 minutes after the trust policy was updated, then passed.
+- **The provider service owner needs `ACCESS` on the service credential** for as long as the
+  provider is in use. Callers need nothing on the credential.
 
 ### Terraform specifics
 
@@ -268,12 +303,15 @@ Developers can run `ug usage --all` to see every limit that applies to them.
 | `include_external_spend` and `time_period = "DAY"` in Terraform | Pass: the budget API reads back `include_external_spend: true` and the `DAY` threshold |
 | Budget Manager via `databricks_access_control_rule_set` on a budget | Pass: the rule set reads back `roles/budget.manager` |
 | Email and Block actions on the same threshold | Pass: the API accepts and stores both actions on the project-total threshold |
-| `check_setup.py` against real resources | Pass: no `UNBUDGETED` or `OVERLAP` for the project and personal services |
+| `check_setup.py` against real resources | Pass: no `UNBUDGETED` or `OVERLAP` for the project and personal services. With `--provider-schema`, `PROVIDER_BYPASS` named the only principal with `EXECUTE` on the provider (its owner), and there was no `EXTERNAL_MISSED` |
 | Pilot test 1 (member, hosted model) | Pass: 200 |
+| Pilot test 2 (member, external model) | Pass (Amazon Bedrock, Claude Haiku 4.5 through the `us.` inference profile, Unity Catalog service credential): 200, and the spend appeared in the project budget within a minute. The member's own spend status ($0.0166683) matched `external_model_spend` exactly |
 | Pilot test 3 (per-user block) | Pass: a member was blocked at the per-user limit (`403 PERMISSION_DENIED`, naming the budget and the limit) while another member still got 200 |
 | Pilot test 4 (project total) | Pass: a member whose own limit was higher was blocked at the project total |
 | Pilot test 5 (scopes don't overlap) | Pass for one identity: while blocked on the project service, the same user still got 200 on the shared (personal-tier) service |
 | Pilot test 6 (non-member) | Pass: `403` "does not have permission to use model service", even with USE CATALOG / USE SCHEMA |
+| Pilot test 7 (provider service directly) | Pass: `403 PERMISSION_DENIED` on the managed Anthropic path and on Converse, also with USE CATALOG / USE SCHEMA on the provider schema. Control: with `EXECUTE`, the member got 200, and that spend didn't count toward the project budget |
 | Pilot test 8 (rate limits, inference table) | Pass: members get 200 from a project service with a per-user rate limit and an inference table. Guardrails not tested |
 | Changing limits with Terraform | Override changes update in place. Changing a threshold amount breaks the next update, and a recreated budget starts from $0 (checked with the spend-status API); see Terraform specifics |
-| Pilot tests 2, 7 | Not yet run (need an external model provider service) |
+| External spend in system tables (`sql/monitoring.sql` query 6) | Pass: hourly rows appeared about 10 minutes after the hour. Calls through a project service carry its tags in `custom_tags.endpoint_tags`; direct provider calls have none |
+| Spend-status API per user | Returns the caller's own spend only: an admin saw $0 while the member saw their $0.0166683 |

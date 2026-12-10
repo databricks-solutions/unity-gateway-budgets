@@ -44,6 +44,24 @@ model_routes = {
       pay_per_token_config = { model = "models/system.ai.<hosted-fallback-model>" }
     }]
   }
+
+  # Claude on Amazon Bedrock through an existing Bedrock model provider service (for example one
+  # authenticated with a Unity Catalog service credential). Use an inference profile ID as the
+  # model: spend is priced by the exact ID, at the profile's regional rate. The provider service
+  # needs a target with the same model and API type. See the README, "External providers".
+  # "claude-haiku-bedrock" = {
+  #   destinations = [{
+  #     name             = "bedrock"
+  #     destination_type = "DESTINATION_TYPE_EXTERNAL_FOUNDATION_MODEL"
+  #     external_model_config = {
+  #       model_provider_service = "model-provider-services/<catalog>.<providers-schema>.<bedrock-provider-service>"
+  #       target = {
+  #         model            = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+  #         native_api_types = ["anthropic/v1/messages"]
+  #       }
+  #     }
+  #   }]
+  # }
 }
 
 # ---------------------------------------------------------------------------
