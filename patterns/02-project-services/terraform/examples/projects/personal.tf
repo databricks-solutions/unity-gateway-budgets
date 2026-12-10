@@ -18,6 +18,25 @@ data "databricks_group" "tier" {
   display_name = each.key
 }
 
+# Scope can't change in place, so a scope change always recreates the budget. Threshold changes do
+# so only with recreate_budgets_on_threshold_change (see the project-budget module for why, and for
+# the month-to-date reset this causes). Tier-group overrides always update in place.
+resource "terraform_data" "personal_scope" {
+  count = var.personal == null ? 0 : 1
+  input = {
+    include_external_spend = var.include_external_spend
+    workspace_ids          = sort(var.workspace_ids)
+  }
+}
+
+resource "terraform_data" "personal_alerts" {
+  count = var.personal == null ? 0 : 1
+  input = !var.recreate_budgets_on_threshold_change ? null : {
+    base_monthly_limit_usd = tostring(var.personal.base_monthly_limit_usd)
+    daily_limit_usd        = try(tostring(var.personal.daily_limit_usd), null)
+  }
+}
+
 resource "databricks_budget" "personal" {
   provider = databricks.account
   count    = var.personal == null ? 0 : 1
@@ -79,6 +98,11 @@ resource "databricks_budget" "personal" {
   }
 
   depends_on = [databricks_entity_tag_assignment.personal_scope]
+
+  lifecycle {
+    replace_triggered_by  = [terraform_data.personal_scope, terraform_data.personal_alerts]
+    create_before_destroy = true
+  }
 }
 
 resource "databricks_access_control_rule_set" "personal" {

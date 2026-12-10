@@ -193,6 +193,19 @@ variable "per_user_daily_limit_usd" {
   default     = null
 }
 
+variable "recreate_on_threshold_change" {
+  description = <<-EOT
+    Recreate the budget when a threshold amount, warning percentage or alert email changes, instead
+    of updating it in place. Works around an API behavior: an updated threshold gets a new alert ID
+    and moves to the end of the list, which breaks the provider's positional matching on the next
+    apply. The recreated budget starts from $0 rather than the month-to-date spend, so turn this on
+    for changes made at the start of a month. Changing this setting itself also recreates the
+    budget once. Override changes always update in place.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "per_user_overrides" {
   description = <<-EOT
     Per-principal exceptions to per_user_monthly_limit_usd, in USD. If a principal matches several

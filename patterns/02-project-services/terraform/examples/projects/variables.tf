@@ -55,6 +55,12 @@ variable "include_external_spend" {
   default     = true
 }
 
+variable "recreate_budgets_on_threshold_change" {
+  description = "Recreate a budget when a threshold amount changes instead of updating it in place (see the project-budget module). The new budget starts from $0 month-to-date, so set this for changes made at the start of a month. Changing this setting itself recreates the budgets once."
+  type        = bool
+  default     = false
+}
+
 # ---------------------------------------------------------------------------
 # Central catalog of approved model routes
 # ---------------------------------------------------------------------------

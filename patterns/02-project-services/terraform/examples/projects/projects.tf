@@ -18,6 +18,8 @@ module "project" {
   workspace_ids          = var.workspace_ids
   include_external_spend = var.include_external_spend
 
+  recreate_on_threshold_change = var.recreate_budgets_on_threshold_change
+
   monthly_limit_usd          = each.value.monthly_limit_usd
   warning_percentages        = each.value.warning_percentages
   alert_emails               = each.value.alert_emails

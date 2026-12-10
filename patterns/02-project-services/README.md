@@ -234,13 +234,20 @@ Developers can run `ug usage --all` to see every limit that applies to them.
 - `databricks_budget` matches `alert_configurations` by position. Don't reorder them in place; the
   module always emits warnings, project total, per-user monthly, per-user daily.
 - **Changing a threshold amount reorders the alerts.** The API gives the changed alert a new ID and
-  moves it to the end of the list. Because the provider matches by position, the next plan shows
-  changes to every alert, and the apply fails with `Alert time period cannot be updated` (or
-  similar). Changing an override doesn't do this. Until the provider matches alerts by ID, recreate
-  the budget after a threshold change:
-  `terraform apply -replace='module.project["<project-id>"].databricks_budget.this'`. This gives the
-  budget a new ID and recreates its Budget Manager rule set. (Not yet checked: whether the new budget
-  starts from the month-to-date spend.)
+  moves it to the end of the list. Because the provider matches alerts by position, the next plan
+  shows changes to every alert and the apply fails with `Alert time period cannot be updated` (or
+  similar). Changing an override doesn't do this, and neither does changing the last alert in the
+  list. Recreating the budget clears the problem, but **a recreated budget starts from $0**, not the
+  month-to-date spend. Until the API or the provider is fixed:
+  - Give individual users or groups more (or less) through **overrides**; they update in place.
+  - Change threshold amounts **at the start of a month** with `recreate_on_threshold_change = true`
+    (`recreate_budgets_on_threshold_change` in the example). The module then recreates the budget,
+    creating the new one before deleting the old, so limits stay enforced. Changing the setting
+    itself also recreates the budget once.
+  - If a threshold has to change mid-month with the setting off, the change itself applies, but
+    later applies of that budget fail. Recreate it then and accept the reset
+    (`terraform apply -replace='module.project["<project-id>"].databricks_budget.this'`), or wait and
+    recreate it at the start of the next month.
 - **Manage inference tables in the route** (`inference_table` on a `models` entry). The module owns
   the whole service config, so an inference table added outside Terraform is removed on the next
   apply.
@@ -268,5 +275,5 @@ Developers can run `ug usage --all` to see every limit that applies to them.
 | Pilot test 5 (scopes don't overlap) | Pass for one identity: while blocked on the project service, the same user still got 200 on the shared (personal-tier) service |
 | Pilot test 6 (non-member) | Pass: `403` "does not have permission to use model service", even with USE CATALOG / USE SCHEMA |
 | Pilot test 8 (rate limits, inference table) | Pass: members get 200 from a project service with a per-user rate limit and an inference table. Guardrails not tested |
-| Changing limits with Terraform | Override changes update in place. Changing a threshold amount breaks the next update; see Terraform specifics |
+| Changing limits with Terraform | Override changes update in place. Changing a threshold amount breaks the next update, and a recreated budget starts from $0 (checked with the spend-status API); see Terraform specifics |
 | Pilot tests 2, 7 | Not yet run (need an external model provider service) |

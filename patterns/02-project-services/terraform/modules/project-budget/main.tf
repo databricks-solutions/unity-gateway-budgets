@@ -144,6 +144,24 @@ resource "terraform_data" "budget_scope" {
   input = local.budget_scope
 }
 
+# Alert thresholds and actions (not overrides). When a threshold changes, the budgets API gives that
+# alert a new ID and moves it to the end of the list, while the provider matches alerts by position,
+# so the next update fails ("Alert time period cannot be updated"). With
+# recreate_on_threshold_change = true, a change here recreates the budget instead. The new budget
+# starts from $0, not the month-to-date spend, so use it at the start of a month. Override changes
+# keep the alert's ID and position and always update in place. (The resource always exists because
+# replace_triggered_by can't point at zero instances; with the option off its input is null.)
+resource "terraform_data" "budget_alerts" {
+  input = !var.recreate_on_threshold_change ? null : {
+    warning_thresholds         = local.warning_thresholds
+    monthly_limit_usd          = var.monthly_limit_usd == null ? null : tostring(var.monthly_limit_usd)
+    per_user_monthly_limit_usd = var.per_user_monthly_limit_usd == null ? null : tostring(var.per_user_monthly_limit_usd)
+    per_user_daily_limit_usd   = var.per_user_daily_limit_usd == null ? null : tostring(var.per_user_daily_limit_usd)
+    alert_emails               = var.alert_emails
+    email_on_block             = var.email_on_block
+  }
+}
+
 resource "databricks_budget" "this" {
   provider = databricks.account
 
@@ -251,8 +269,11 @@ resource "databricks_budget" "this" {
   }
 
   lifecycle {
-    # The API rejects in-place changes to filter, resource_type and include_external_spend.
-    replace_triggered_by = [terraform_data.budget_scope]
+    # The API rejects in-place changes to filter, resource_type and include_external_spend, and
+    # threshold changes reorder the alerts (see terraform_data.budget_alerts). Create the new budget
+    # before deleting the old one so limits stay enforced during the swap.
+    replace_triggered_by  = [terraform_data.budget_scope, terraform_data.budget_alerts]
+    create_before_destroy = true
 
     precondition {
       condition     = var.monthly_limit_usd != null || var.per_user_monthly_limit_usd != null || var.per_user_daily_limit_usd != null
