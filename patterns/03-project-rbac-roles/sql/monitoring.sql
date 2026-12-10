@@ -1,8 +1,9 @@
 -- Project-based budgets with RBAC roles: system-table queries.
 --
 -- Under an assumed role the gateway records the ROLE (account group) as the requester and the
--- budget applies the role's override. The human behind a role call is only in the audit log
--- (identity_metadata.run_by). Run these in the SQL editor; the :named parameters become widgets.
+-- budget applies the role's override. The human behind a role call is in the audit log
+-- (identity_metadata.run_by on ai-gateway queryModel events), joinable on request_id (query 7).
+-- Run these in the SQL editor; the :named parameters become widgets.
 --
 --   :project_group   account group backing the project role, e.g. 'project_alpha'
 --   :service_name    model service FQN, e.g. 'my_catalog.shared.project_model_service'
@@ -123,34 +124,51 @@ WHERE identity_metadata.run_as = :project_group
 ORDER BY event_time;
 
 
--- 7. Approximate per-person split of a project's usage.
---    There is no shared request id between usage and audit, so each usage row is matched to the
---    nearest authzEval by the same role within a few seconds. Treat it as an estimate.
+-- 7. Per-person split of a project's usage (exact).
+--    Each gateway call under a role writes an audit event (service_name 'ai-gateway', action
+--    'queryModel') whose request_id equals system.ai_gateway.usage.request_id. The audit event
+--    holds the person (run_by) and the role (run_as); the usage row holds the tokens. Join them on
+--    request_id. Audit trails real time by ~15 minutes to over an hour and can arrive out of
+--    order; usage by ~20 minutes to a few hours. Rows without audit yet show as
+--    '<audit not yet available>'.
 WITH u AS (
-  SELECT request_id, event_time, requester, total_tokens
+  SELECT request_id, requester, destination_model, input_tokens, output_tokens, total_tokens
   FROM system.ai_gateway.usage
-  WHERE requester = :project_group AND event_time >= :start_ts
-),
-a AS (
-  SELECT event_time, identity_metadata.run_as AS run_as, identity_metadata.run_by AS run_by
-  FROM system.access.audit
-  WHERE action_name = 'authzEval'
-    AND identity_metadata.run_as = :project_group
+  WHERE requester = :project_group
+    AND requester_type = 'USER_GROUP'
     AND event_time >= :start_ts
 ),
-matched AS (
-  SELECT u.request_id, u.total_tokens, a.run_by,
-         ROW_NUMBER() OVER (PARTITION BY u.request_id
-                            ORDER BY abs(unix_millis(u.event_time) - unix_millis(a.event_time))) AS rn
-  FROM u JOIN a
-    ON a.run_as = u.requester
-   AND a.event_time BETWEEN u.event_time - INTERVAL 10 SECONDS AND u.event_time + INTERVAL 10 SECONDS
+a AS (
+  SELECT request_id,
+         identity_metadata.run_by AS run_by,
+         identity_metadata.run_as AS run_as
+  FROM system.access.audit
+  WHERE service_name = 'ai-gateway'
+    AND action_name = 'queryModel'
+    AND identity_metadata.run_as = :project_group
+    AND event_date >= to_date(:start_ts)
 )
-SELECT run_by AS actual_principal, COUNT(*) AS calls, SUM(total_tokens) AS tokens
-FROM matched
-WHERE rn = 1
+SELECT
+  u.requester                                        AS project_role,
+  COALESCE(a.run_by, '<audit not yet available>')    AS actual_principal,
+  COUNT(*)                                           AS calls,
+  SUM(u.total_tokens)                                AS tokens,
+  ROUND(SUM(
+    u.input_tokens / 1e6 *
+      CASE WHEN u.destination_model ILIKE '%opus%'   THEN 8.20
+           WHEN u.destination_model ILIKE '%sonnet%' THEN 3.27
+           WHEN u.destination_model ILIKE '%haiku%'  THEN 1.63
+           ELSE 8.20 END
+    + u.output_tokens / 1e6 *
+      CASE WHEN u.destination_model ILIKE '%opus%'   THEN 41.00
+           WHEN u.destination_model ILIKE '%sonnet%' THEN 16.34
+           WHEN u.destination_model ILIKE '%haiku%'  THEN 8.17
+           ELSE 41.00 END
+  ), 4)                                              AS est_usd
+FROM u
+LEFT JOIN a USING (request_id)
 GROUP BY ALL
-ORDER BY tokens DESC;
+ORDER BY est_usd DESC;
 
 
 -- 8. Billing (DBUs) for gateway usage, by run_as / run_by.
