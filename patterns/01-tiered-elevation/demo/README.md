@@ -33,15 +33,15 @@ right away.
 export P=<your-profile>
 export DATABRICKS_HOST=https://<your-workspace-host>
 export APP_URL=https://<your-app-url>
-export PRINCIPAL=<your-email>
 export COMMON_SERVICE=<catalog>.<schema>.<shared-service>   # budgeted, tagged service
 export BASE_SERVICE=<catalog>.<schema>.<base-service>       # unbudgeted fallback
 export DATABRICKS_TOKEN=$(databricks auth token -p $P | jq -r .access_token)
 ```
 
 Demo users must be in the users group (workspace access with consumer entitlement, `EXECUTE` on
-both services, `CAN_USE` on the app); see the Quick start in the top-level README. The tier groups
-start empty. To start with the block firing, spend just over the tier-1 amount on the shared
+both services, `CAN_USE` on the app); see the Quick start in the [pattern README](../README.md).
+The tier groups start empty. Use two people: the user, and a steward who approves (stewards can't
+approve their own requests). To start with the block firing, spend just over the tier-1 amount on the shared
 service first (for example `SERVICE=$COMMON_SERVICE python demo/breach_tier.py`).
 
 ## The demo
@@ -54,7 +54,7 @@ Step 1. Trigger a block (the client reports it, then you get notified):
 ```bash
 python demo/elevating_client.py "In one sentence, what is Unity Catalog?"
 # BLOCKED: budget ceiling reached. Reporting to the app.
-#   notified <email>: MTD ~$X at the $1 ceiling across N calls.
+#   notified: MTD ~$X at the $1 ceiling across N calls.
 #   Open $APP_URL/ to request more budget (an approver will review it).
 #   falling back to the base model so work continues. base OK: "Unity Catalog is ..."
 ```
@@ -63,13 +63,13 @@ Refresh the app. A notification appears and the banner shows you are over budget
 
 Step 2. Request elevation: click Request more budget in the user view, or
 `curl -X POST $APP_URL/api/request-elevation -H "Authorization: Bearer $DATABRICKS_TOKEN"`.
-To approve through the API instead of the UI, send `{"decision": "approved"}` to
-`POST $APP_URL/api/approvals/<request-id>`. Any other value is treated as a denial.
+To decide through the API instead of the UI, a steward sends `{"decision": "approved"}` (or
+`"denied"`, with an optional `"reason"`) to `POST $APP_URL/api/approvals/<request-id>`.
 
 Step 3. Approve: as a steward, open the Approvals tab, review the request (it shows MTD spend
 and top models), and click Approve. The user gets an approved notification.
 
-Step 4. Show the ceiling is raised (the new override takes about 30 seconds to apply):
+Step 4. Show the ceiling is raised (the new override takes about a minute to apply; allow up to 5):
 
 ```bash
 python demo/elevating_client.py "Give me two sentences on Delta Lake."
@@ -122,5 +122,5 @@ done
 - Two triggers: the client's 403 report is real time; the reconcile job
   (`uag-budget-reconcile-common`, paused for demo determinism) is a backstop that notifies
   over-budget users and clears stale state.
-- `/api/events/budget-hit` prefers the verified `X-Forwarded-Email` and accepts a `principal`
-  in the payload as a fallback. Elevation is always steward-approved.
+- `/api/events/budget-hit` records a hit for the verified caller only (`X-Forwarded-Email`); the
+  request body is ignored. Elevation is always steward-approved.

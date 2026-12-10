@@ -5,19 +5,31 @@ managed through the account SCIM API (workspace SCIM refuses: "group can only be
 managed in account"). This uses an account-scoped client authenticated as a
 dedicated account SP with the group-manager role on the tier groups only.
 
-Least privilege: the kit only ever touches the tier groups named in config; the
-allowed-set guard refuses any group outside it.
+Least privilege: the kit only ever changes the tier groups named in config; the
+allowed-set guard refuses writes to any group outside it.
+
+Principals are matched by account ID, never by display name: a caller is a user
+(Databricks Apps sends their email, matched to userName) or a service principal
+(Apps sends its application ID). Group member lists are cached for a short time so
+the UI's auto-refresh doesn't turn into one account API call per member.
 """
 from __future__ import annotations
 
+import time
+
+MEMBERS_TTL_SECONDS = 30
+
 
 class GroupManager:
-    def __init__(self, tier_group_names: list[str], client=None):
+    def __init__(self, tier_group_names: list[str], client=None, members_ttl: float = MEMBERS_TTL_SECONDS):
         # `client` is an AccountClient; built lazily so importing / app startup does
         # not require account credentials until a membership op actually runs.
         self._client = client
-        self._allowed = {g for g in tier_group_names if g}   # guard: never touch groups outside the tier set
-        self._cache: dict[str, str] = {}         # displayName -> group id
+        self._allowed = {g for g in tier_group_names if g}   # guard: never write to groups outside the tier set
+        self._group_ids: dict[str, str] = {}                  # displayName -> group id
+        self._principal_ids: dict[str, str] = {}              # email / application id -> account id
+        self._ttl = members_ttl
+        self._members: dict[str, tuple[float, set[str]]] = {}  # group id -> (fetched_at, member ids)
 
     @property
     def _a(self):
@@ -26,25 +38,70 @@ class GroupManager:
             self._client = account_client()
         return self._client
 
+    # --- lookups -----------------------------------------------------------
+    def _find_group_id(self, name: str) -> str | None:
+        if name not in self._group_ids:
+            matches = list(self._a.groups.list(filter=f'displayName eq "{_scim(name)}"'))
+            if not matches:
+                return None
+            self._group_ids[name] = matches[0].id
+        return self._group_ids[name]
+
     def _group_id(self, name: str) -> str:
+        """Group ID for a membership write; refuses groups outside the tier set."""
         if name not in self._allowed:
             raise ValueError(f"refusing to manage group outside tier set: {name}")
-        if name in self._cache:
-            return self._cache[name]
-        matches = list(self._a.groups.list(filter=f'displayName eq "{name}"'))
-        if not matches:
+        gid = self._find_group_id(name)
+        if gid is None:
             raise LookupError(f"tier group not found (operator must create it): {name}")
-        self._cache[name] = matches[0].id
-        return matches[0].id
+        return gid
+
+    def _find_principal_id(self, principal: str) -> str | None:
+        """Account ID of a user (by userName) or a service principal (by application ID)."""
+        if principal not in self._principal_ids:
+            users = list(self._a.users.list(filter=f'userName eq "{_scim(principal)}"'))
+            if users:
+                self._principal_ids[principal] = users[0].id
+            else:
+                sps = list(self._a.service_principals.list(filter=f'applicationId eq "{_scim(principal)}"'))
+                if not sps:
+                    return None
+                self._principal_ids[principal] = sps[0].id
+        return self._principal_ids[principal]
+
+    def _principal_id(self, principal: str) -> str:
+        pid = self._find_principal_id(principal)
+        if pid is None:
+            raise LookupError(f"principal not found: {principal}")
+        return pid
+
+    def _member_ids(self, gid: str) -> set[str]:
+        cached = self._members.get(gid)
+        if cached and time.monotonic() - cached[0] < self._ttl:
+            return cached[1]
+        g = self._a.groups.get(gid)
+        ids = {m.value for m in (g.members or []) if m.value}
+        self._members[gid] = (time.monotonic(), ids)
+        return ids
+
+    # --- reads -------------------------------------------------------------
+    def is_member(self, group_name: str, principal: str) -> bool:
+        """Read-only: is `principal` (email or SP application ID) a direct member of `group_name`?
+
+        Used for the steward check and to derive the caller's tier, so it is not limited to the
+        tier set. Unknown groups or principals are not members.
+        """
+        if not group_name:
+            return False
+        gid = self._find_group_id(group_name)
+        pid = self._find_principal_id(principal)
+        return bool(gid and pid and pid in self._member_ids(gid))
 
     def members(self, name: str) -> set[str]:
-        """Return member principals as userName/email (matches usage.requester).
+        """Member principals of a tier group as they appear in usage.requester.
 
-        Empty name (e.g. a default tier with no override group) -> no members.
-
-        SCIM member.display is the display name ("Jane Doe"), but the system tables
-        key spend on userName (email). Resolve each member id to its userName; fall
-        back to display if resolution fails (e.g. SP members).
+        Users resolve to userName (email) and service principals to their application ID.
+        Empty name (the default tier has no override group) -> no members.
         """
         if not name:
             return set()
@@ -52,72 +109,33 @@ class GroupManager:
         g = self._a.groups.get(gid)
         out: set[str] = set()
         for m in (g.members or []):
-            principal = None
-            if m.value:
-                try:
-                    principal = self._a.users.get(m.value).user_name
-                except Exception:
-                    principal = None
-            out.add(principal or m.display)
+            if not m.value:
+                continue
+            ref = (m.ref or "").lower()
+            try:
+                if ref.startswith("serviceprincipals/"):
+                    out.add(self._a.service_principals.get(m.value).application_id)
+                else:
+                    out.add(self._a.users.get(m.value).user_name)
+            except Exception:
+                continue   # nested groups and deleted principals have no tier of their own
         return out
 
-    def is_member(self, group_name: str, principal: str) -> bool:
-        """Read-only: is `principal` (email) a member of `group_name`?
-
-        Used to authorize approvers against the stewards group. Not write-guarded
-        (the allowed-set guard only protects membership *writes*); resolves member
-        ids to userName to compare against the caller's verified email.
-        """
-        matches = list(self._a.groups.list(filter=f'displayName eq "{group_name}"'))
-        if not matches:
-            return False
-        g = self._a.groups.get(matches[0].id)
-        for m in (g.members or []):
-            if m.display == principal:
-                return True
-            if m.value:
-                try:
-                    if self._a.users.get(m.value).user_name == principal:
-                        return True
-                except Exception:
-                    pass
-        return False
-
-    def move(self, principal: str, from_group: str | None, to_group: str) -> None:
-        """Add principal to to_group and remove from from_group (both in the tier set)."""
-        self._add(principal, to_group)
-        if from_group and from_group != to_group:
-            self._remove(principal, from_group)
-
+    # --- writes ------------------------------------------------------------
     def add(self, principal: str, group: str) -> None:
-        """Grant a tier pool by adding the principal to its group."""
-        self._add(principal, group)
-
-    def remove(self, principal: str, group: str) -> None:
-        """Revoke a tier pool by removing the principal from its group (drops to base)."""
-        self._remove(principal, group)
-
-    def _principal_id(self, principal: str) -> str:
-        users = list(self._a.users.list(filter=f'userName eq "{principal}"'))
-        if users:
-            return users[0].id
-        sps = list(self._a.service_principals.list(filter=f'displayName eq "{principal}"'))
-        if sps:
-            return sps[0].id
-        raise LookupError(f"principal not found: {principal}")
-
-    def _add(self, principal: str, group: str) -> None:
+        """Raise a principal's ceiling by adding them to an override group."""
         from databricks.sdk.service import iam
         gid = self._group_id(group)
         pid = self._principal_id(principal)
         self._a.groups.patch(
             gid,
-            operations=[iam.Patch(op=iam.PatchOp.ADD, path="members",
-                                  value=[{"value": pid}])],
+            operations=[iam.Patch(op=iam.PatchOp.ADD, path="members", value=[{"value": pid}])],
             schemas=[iam.PatchSchema.URN_IETF_PARAMS_SCIM_API_MESSAGES_2_0_PATCH_OP],
         )
+        self._members.pop(gid, None)
 
-    def _remove(self, principal: str, group: str) -> None:
+    def remove(self, principal: str, group: str) -> None:
+        """Remove a principal from an override group (used by the demo reset only)."""
         from databricks.sdk.service import iam
         gid = self._group_id(group)
         pid = self._principal_id(principal)
@@ -126,3 +144,9 @@ class GroupManager:
             operations=[iam.Patch(op=iam.PatchOp.REMOVE, path=f'members[value eq "{pid}"]')],
             schemas=[iam.PatchSchema.URN_IETF_PARAMS_SCIM_API_MESSAGES_2_0_PATCH_OP],
         )
+        self._members.pop(gid, None)
+
+
+def _scim(value: str) -> str:
+    """Escape a value for a double-quoted SCIM filter string."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')

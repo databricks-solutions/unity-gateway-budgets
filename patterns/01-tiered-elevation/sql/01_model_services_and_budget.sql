@@ -1,28 +1,27 @@
--- One shared endpoint + one budget with per-group overrides (budget-override model).
+-- Setup notes: one shared model service + one budget with per-group overrides.
+-- (Budgets are account-level objects, so this file is a checklist, not runnable SQL.
+--  The README's Quick start, steps 1-4, has the commands.)
 --
--- ENFORCEMENT = the budget's native BLOCK. All users call ONE governed model service;
--- ONE budget scopes it, with a default per-user limit plus higher limits ("overrides")
--- for specific groups. A user's effective ceiling = the highest override group they are
--- in. "Getting more budget" = being ADDED to the next override group (no removal). A
--- separate, unbudgeted base endpoint is granted to all users as the never-cut-off floor.
+-- ENFORCEMENT is the budget's native BLOCK. All users call ONE budgeted model service;
+-- ONE budget scopes it (by the service's tag), with a default per-user limit plus higher
+-- limits ("overrides") for the tier groups. A user's ceiling is the highest override they
+-- hold. Getting more budget = being ADDED to the next override group (nothing is removed).
+-- A separate, unbudgeted base service is the fallback while a request is pending.
 --
--- ENDPOINT ACCESS GRANTS (grant USE/EXECUTE on each serving endpoint / model service):
---   common endpoint (budgeted) -> `account users`   (everyone; the shared tiered endpoint)
---   base endpoint (unbudgeted)  -> `account users`   (fallback while an approval is pending)
+-- ACCESS (Unity Catalog grants to <users-group>, not to the tier groups):
+--   USE CATALOG / USE SCHEMA on the parents, EXECUTE on the shared and the base service.
+--   Tier groups get no grants, so an approval can only raise a spend limit.
 --
--- BUDGET (ACCOUNT-LEVEL object; Account Console > Settings > Budgets, or the account
--- Budgets API - not SQL, and not reachable from a workspace-scoped login):
---   Budget: <one budget>  -> scope Unity Gateway
+-- BUDGET (account console: Usage > Budgets > Create budget, or the account Budgets API):
+--   Resource type Unity Gateway, filtered on the workspace and the shared service's tag.
 --       default per-user threshold ....... $1   (action: block usage)
---       override group  <power_users> .... $2
---       override group  <super_users> .... $4
---   (Thresholds are demo values; they must match tiers.yaml. If a user is in multiple
---   override groups, the HIGHEST threshold applies.)
+--       override  <tier-2-group> ......... $2
+--       override  <tier-3-group> ......... $4
+--   Demo values; they must match threshold_usd in config/tiers.yaml.
 --
--- FLOW: a call is BLOCKED (HTTP 403 "Budget … reached its limit") at the user's current
--- ceiling. The kit (real-time via the 403-catch client, or the reconcile backstop) then:
---   - tier-1 (default) -> auto: ADD the user to the tier-2 override group (ceiling -> $2).
---   - tier-2           -> steward approval: on approve, ADD to the tier-3 override group.
---   - tier-3 (top)     -> blocked until the budget window resets.
--- Membership of these ACCOUNT groups is changed via the ACCOUNT SCIM API (a dedicated
--- account SP with the group-manager role) - workspace SCIM cannot manage account groups.
+-- FLOW: a call is BLOCKED (HTTP 403 naming the budget) at the user's current ceiling.
+--   The client reports the block to the app, which notifies the user. The user requests
+--   more budget in the app, and a steward (not the requester) approves or denies. On
+--   approval the app adds the user to the next override group through the ACCOUNT SCIM
+--   API (an account SP with the group-manager role on the tier groups). At the top tier
+--   the user stays blocked until the budget resets.

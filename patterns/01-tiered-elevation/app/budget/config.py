@@ -17,15 +17,14 @@ class Tier:
     name: str
     group: str
     service: str             # fully-qualified model service (usage.service_name) scoping this tier's spend
-    budget_tag: str
     threshold_usd: float
-    escalation: str          # "auto" | "approval" | "none"
+    escalation: str          # "approval" | "none" (top tier)
     notify: str              # key into notify_targets
 
 
 @dataclass(frozen=True)
 class Spend:
-    source: str              # "external_model_spend" | "usage_tokens"
+    source: str              # "usage_tokens" (tokens in system.ai_gateway.usage x price_map)
     window: str              # "month_to_date" | "rolling_30d"
     price_map: dict
 
@@ -35,7 +34,6 @@ class Config:
     catalog: str
     schema: str
     spend: Spend
-    budget_tag_key: str
     tiers: list[Tier]
     notify_targets: dict
     stewards_group: str | None = None      # account group whose members may approve escalations
@@ -87,15 +85,18 @@ def load_config(path: str | None = None) -> Config:
         raw = yaml.safe_load(fh)
 
     tiers = [Tier(**t) for t in raw["tiers"]]
+    source = raw["spend"].get("source", "usage_tokens")
+    if source != "usage_tokens":
+        raise ValueError(f"spend.source must be usage_tokens, got {source!r}: hosted pay-per-token "
+                         "models have no per-user USD table, so spend is tokens x price_map")
     return Config(
         catalog=raw["catalog"],
         schema=raw["schema"],
         spend=Spend(
-            source=raw["spend"]["source"],
+            source=source,
             window=raw["spend"].get("window", "month_to_date"),
             price_map=raw["spend"].get("price_map", {}),
         ),
-        budget_tag_key=raw["budget_tag_key"],
         tiers=tiers,
         notify_targets=raw.get("notify_targets", {}),
         stewards_group=raw.get("stewards_group"),

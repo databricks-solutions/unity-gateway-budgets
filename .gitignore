@@ -12,7 +12,7 @@ venv/
 env/
 
 # Local, environment-specific config (holds real catalog/schema/group/service names)
-config/tiers.yaml
+**/config/tiers.yaml
 
 # Secrets / credentials (never commit these)
 *.env
@@ -38,8 +38,9 @@ Thumbs.db
 # Local query output
 view_result.json
 
-# Claude Code local state
+# Local agent and editor state
 .claude/
+.isaac/
 
 # Terraform
 .terraform/

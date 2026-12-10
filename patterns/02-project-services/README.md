@@ -195,13 +195,14 @@ schema for the test, so the denial shows that the missing `EXECUTE` is what stop
 ## Monitor
 
 `sql/monitoring.sql` has month-to-date usage per project and model, per person inside a project,
-failed calls, untagged services that look like project services, and direct calls to provider
+failed calls, untagged services that look like project services, direct calls to provider
 services, and external-provider spend per project and person. For a budget's own status, use the
 account console or the
 [Get budget spend status API](https://docs.databricks.com/api/budgets/v1/get-budget-spend-status).
 That API returns the **caller's own** spend against the per-user thresholds (and only a percentage
 for the shared threshold); there is no parameter for another user. Developers can call it, or run
-`ug usage --all` to see every limit that applies to them. For another person's external-provider
+`ug usage --all` ([Unity Gateway CLI](https://docs.databricks.com/aws/en/ai-gateway/coding-agent-ug-cli))
+to see every limit that applies to them. For another person's external-provider
 spend, use `system.ai_gateway.external_model_spend` (query 6).
 
 ## Things to know
@@ -229,7 +230,6 @@ spend, use `system.ai_gateway.external_model_spend` (query 6).
   grant `EXECUTE` only to the identity that owns the model services.
 - **Genie and AI Functions.** Genie spend counts toward budgets without a tag filter (or a
   `databricks-product: genie` budget), not toward project budgets.
-
 - **Override amounts are rounded to cents.** Thresholds keep fractions of a cent (0.005), but a
   per-user override of 0.015 is stored as 0.02 and returned as "0.02". The module sends overrides in
   that form; use whole cents.

@@ -12,22 +12,25 @@ Serves a role-aware single-page UI plus JSON APIs:
   POST /api/request-elevation   -> raise an elevation request (current tier -> next)
   GET  /api/approvals           -> pending requests (stewards only)
   POST /api/approvals/{id}      -> {decision, reason} approve/deny (stewards only)
-  POST /api/events/budget-hit   -> a 403 budget block occurred; notify the user
+  POST /api/events/budget-hit   -> the caller's call was blocked by the budget; notify them
 
-Identity is the verified Databricks Apps `X-Forwarded-Email`. Approver = member of the
-configured stewards group. Elevation is user-initiated and steward-approved.
+Identity on every call is the verified Databricks Apps `X-Forwarded-Email` (a user's email, or
+a service principal's application ID); request bodies never name a principal. Approver = member
+of the configured stewards group, and approvers can't decide their own requests. Elevation is
+user-initiated and steward-approved.
 """
 from __future__ import annotations
 
 import os
+from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from app.budget.approvals import Store
 from app.budget.config import get_config
-from app.budget.escalation import Escalator
+from app.budget.escalation import Escalator, RequestNotFound, RequestNotPending, SelfApproval
 from app.budget.groups import GroupManager
 from app.budget.notify import Notifier, Slack
 from app.core.auth import CallerIdentity, caller_dependency
@@ -59,13 +62,8 @@ def _startup() -> None:
 
 
 class Decision(BaseModel):
-    decision: str
+    decision: Literal["approved", "denied"]
     reason: str | None = None
-
-
-class BudgetHit(BaseModel):
-    tier: str | None = None
-    principal: str | None = None    # fallback only; header is preferred
 
 
 def _is_steward(principal: str) -> bool:
@@ -162,21 +160,26 @@ def api_decide(request_id: str, body: Decision,
                caller: CallerIdentity = Depends(caller_dependency)) -> JSONResponse:
     if not _is_steward(caller.principal):
         raise HTTPException(403, "not an approver")
-    res = app.state.escalator.apply_decision(request_id, caller.principal, body.decision, body.reason)
+    try:
+        res = app.state.escalator.apply_decision(request_id, caller.principal, body.decision, body.reason)
+    except SelfApproval as exc:
+        raise HTTPException(403, str(exc))
+    except RequestNotFound:
+        raise HTTPException(404, "request not found")
+    except RequestNotPending as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     return JSONResponse(res.__dict__)
 
 
 # --- event sink (403-catch client) --------------------------------------
 @app.post("/api/events/budget-hit")
-def api_budget_hit(body: BudgetHit,
-                   x_forwarded_email: str | None = Header(default=None)) -> JSONResponse:
-    """A 403 budget block occurred; record it and notify the user (no elevation).
+def api_budget_hit(caller: CallerIdentity = Depends(caller_dependency)) -> JSONResponse:
+    """The caller's own call was blocked by the budget; record it and notify them (no elevation).
 
-    Prefer the verified `X-Forwarded-Email` header; fall back to the payload principal
-    for programmatic callers whose token does not carry the header.
+    The principal is always the verified caller and the tier is derived from their group
+    membership, so a client can't raise a hit for someone else.
     """
-    principal = x_forwarded_email or body.principal
-    if not principal:
-        raise HTTPException(400, "principal required")
-    res = app.state.escalator.record_budget_hit(principal, body.tier)
+    res = app.state.escalator.record_budget_hit(caller.principal)
     return JSONResponse(res)

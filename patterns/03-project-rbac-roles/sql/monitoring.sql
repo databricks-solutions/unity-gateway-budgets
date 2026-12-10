@@ -14,7 +14,8 @@
 
 -- 1. Project spend, month to date, per role (estimated USD from tokens x price map).
 --    Databricks-hosted pay-per-token models have no per-user USD table, so spend is derived from
---    tokens. Keep the price map in sync with config/tiers.yaml (USD per 1M tokens).
+--    tokens. Set the prices (USD per 1M tokens) to your models' list prices; pattern 1's
+--    config/tiers.example.yaml uses the same map.
 SELECT
   requester                                          AS project_role,
   destination_model,

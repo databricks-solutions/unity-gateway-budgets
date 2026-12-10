@@ -6,11 +6,14 @@ Flow: budget hit (notify only) → user requests elevation (approval) → stewar
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("TIERS_CONFIG", "config/tiers.yaml")
 
 from app.budget.config import load_config          # noqa: E402
-from app.budget.escalation import Escalator          # noqa: E402
+from app.budget.escalation import (Escalator, RequestNotFound, RequestNotPending,  # noqa: E402
+                                   SelfApproval)
 
 CFG = load_config()  # honours TIERS_CONFIG
 G2, G3 = CFG.tiers[1].group, CFG.tiers[2].group
@@ -40,10 +43,10 @@ class FakeSystables:
 class FakeStore:
     def __init__(self):
         self.requests, self.entitlements, self.audits, self.notes = {}, {}, [], []
-        self._open = False; self._n = 0
+        self._n = 0
 
     def create_request(self, principal, frm, to, spend):
-        self._n += 1; rid = f"req-{self._n}"; self._open = True
+        self._n += 1; rid = f"req-{self._n}"
         self.requests[rid] = {"principal": principal, "from_tier": frm, "to_tier": to, "status": "pending"}
         return rid
 
@@ -53,10 +56,10 @@ class FakeStore:
         return Approval(rid, r["principal"], r["from_tier"], r["to_tier"], r["status"], None, None) if r else None
 
     def decide(self, rid, approver, decision, reason):
-        self.requests[rid]["status"] = decision; self._open = False
+        self.requests[rid]["status"] = decision
 
     def has_open_request(self, principal):
-        return self._open
+        return any(r["principal"] == principal and r["status"] == "pending" for r in self.requests.values())
 
     def get_entitlement(self, principal):
         return self.entitlements.get(principal)
@@ -131,12 +134,41 @@ def test_approval_adds_override_group_and_notifies():
     assert e._g.adds == [("u@x", G2)]
     assert ("decision", "approved") in e._n.events
 
+
 def test_denial_no_grant_and_notifies():
     e = _esc()
     r = e.request_elevation("u@x")
     out = e.apply_decision(r.request_id, "steward@x", "denied", reason="too soon")
     assert out.action == "denied" and e._g.adds == []
     assert ("decision", "denied") in e._n.events
+
+
+
+def test_steward_cannot_decide_own_request():
+    e = _esc()
+    r = e.request_elevation("Steward@X")
+    with pytest.raises(SelfApproval):
+        e.apply_decision(r.request_id, "steward@x", "approved")   # case-insensitive match
+    assert e._g.adds == [] and e._store.requests[r.request_id]["status"] == "pending"
+
+
+def test_only_approved_or_denied_is_accepted():
+    e = _esc()
+    r = e.request_elevation("u@x")
+    with pytest.raises(ValueError):
+        e.apply_decision(r.request_id, "steward@x", "<img src=x onerror=alert(1)>")
+    assert e._store.requests[r.request_id]["status"] == "pending"
+
+
+def test_decided_or_unknown_request_is_refused():
+    e = _esc()
+    r = e.request_elevation("u@x")
+    e.apply_decision(r.request_id, "steward@x", "denied")
+    with pytest.raises(RequestNotPending):
+        e.apply_decision(r.request_id, "steward@x", "approved")
+    with pytest.raises(RequestNotFound):
+        e.apply_decision("no-such-request", "steward@x", "approved")
+    assert e._g.adds == []
 
 
 if __name__ == "__main__":

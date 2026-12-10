@@ -27,8 +27,9 @@ async def caller_dependency(
     """FastAPI dependency: resolve the verified signed-in user.
 
     Databricks Apps injects X-Forwarded-Email / -Access-Token after validating
-    the user at the front door. If absent (e.g. local dev) and a dev principal
-    is configured on app.state, fall back to it; otherwise 401.
+    the user at the front door. If absent (local dev only) and a dev principal
+    is configured (DEV_PRINCIPAL), fall back to it; otherwise 401. Never set
+    DEV_PRINCIPAL on a deployed app.
     """
     if x_forwarded_email:
         return CallerIdentity(

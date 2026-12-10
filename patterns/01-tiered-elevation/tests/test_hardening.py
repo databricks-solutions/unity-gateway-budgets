@@ -1,0 +1,232 @@
+"""Offline tests for the security-relevant pieces: parameterized SQL, group checks, the API's
+identity and decision handling, and the reconcile job's notify-once rule. No workspace needed."""
+import os
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("TIERS_CONFIG", "config/tiers.yaml")
+
+from app.budget.approvals import Store                # noqa: E402
+from app.budget.config import load_config              # noqa: E402
+from app.budget.groups import GroupManager             # noqa: E402
+from app.core.systables import SystemTables            # noqa: E402
+
+CFG = load_config()
+NASTY = "x\\' OR 1=1 -- ' \"); DROP TABLE t; --"
+
+
+# ---------------------------------------------------------------------------
+# Parameterized SQL
+# ---------------------------------------------------------------------------
+
+class RecordingSql:
+    """Stands in for WorkspaceClient().statement_execution and records each call."""
+
+    def __init__(self, rows=None):
+        self.calls, self._rows = [], rows or []
+
+    def execute_statement(self, warehouse_id, statement, wait_timeout, parameters=None):
+        self.calls.append((statement, {p.name: p.value for p in parameters or []}))
+        return SimpleNamespace(result=SimpleNamespace(data_array=self._rows))
+
+
+def _store(rows=None):
+    sql = RecordingSql(rows)
+    return Store(CFG, warehouse_id="wh", client=SimpleNamespace(statement_execution=sql)), sql
+
+
+def test_store_never_puts_caller_values_in_sql_text():
+    store, sql = _store()
+    store.create_request(NASTY, "tier-1", "tier-2", 1.5)
+    store.decide("rid-" + NASTY, NASTY, "denied", NASTY)
+    store.set_entitlement(NASTY, "tier-1", "over_pending")
+    store.audit(NASTY, None, "tier-1", "block", 1.0, actor=NASTY)
+    store.add_notification(NASTY, "budget_hit", NASTY, NASTY, request_id=NASTY)
+    store.list_notifications(NASTY)
+    store.mark_notifications_read(NASTY)
+    store.has_open_request(NASTY)
+    store.get(NASTY)
+    store.list_for(NASTY)
+    assert len(sql.calls) == 10
+    for statement, params in sql.calls:
+        assert "OR 1=1" not in statement and "DROP" not in statement
+        assert NASTY in params.values() or any(NASTY in (v or "") for v in params.values())
+
+
+def test_store_sends_nulls_and_rejects_unknown_decisions():
+    store, sql = _store()
+    store.decide("rid", "steward@x", "approved", None)
+    assert sql.calls[-1][1]["reason"] is None
+    with pytest.raises(ValueError):
+        store.decide("rid", "steward@x", "approved', approver='x", None)
+
+
+def test_systables_parameterizes_principal_and_services():
+    sql = RecordingSql(rows=[["databricks-claude-opus", "2", "1000000", "100000"]])
+    st = SystemTables(warehouse_id="wh", client=SimpleNamespace(statement_execution=sql))
+    out = st.usage_breakdown(NASTY, ["c.s.svc'", "c.s.other"], "month_to_date",
+                             {"*opus*": {"input": 5.0, "output": 25.0}})
+    statement, params = sql.calls[0]
+    assert NASTY not in statement and "svc'" not in statement
+    assert ":svc0, :svc1" in statement and params == {"principal": NASTY, "svc0": "c.s.svc'", "svc1": "c.s.other"}
+    assert out["total_usd"] == pytest.approx(5.0 + 2.5) and out["calls"] == 2
+
+
+def test_only_usage_tokens_spend_source_is_accepted(tmp_path):
+    raw = open(os.environ["TIERS_CONFIG"]).read().replace("source: usage_tokens", "source: external_model_spend")
+    path = tmp_path / "tiers.yaml"
+    path.write_text(raw)
+    with pytest.raises(ValueError):
+        load_config(str(path))
+
+
+# ---------------------------------------------------------------------------
+# Group checks
+# ---------------------------------------------------------------------------
+
+class FakeAccount:
+    """Minimal AccountClient: groups, users and service principals with SCIM-style filters."""
+
+    def __init__(self):
+        self.groups_ = {"g-stew": SimpleNamespace(id="g-stew", display_name="budget_stewards", members=[
+            SimpleNamespace(value="u-1", display="alice@corp.example", ref="Users/u-1"),
+            # A service principal whose display name is someone else's email must not make them a steward.
+            SimpleNamespace(value="sp-9", display="mallory@corp.example", ref="ServicePrincipals/sp-9"),
+            SimpleNamespace(value="sp-2", display="ci-bot", ref="ServicePrincipals/sp-2"),
+        ])}
+        self.users_ = {"u-1": "alice@corp.example", "u-3": "mallory@corp.example"}
+        self.sps_ = {"sp-2": "11111111-2222-3333-4444-555555555555", "sp-9": "99999999-0000-0000-0000-000000000000"}
+        self.group_gets = 0
+        self.groups = SimpleNamespace(list=self._list_groups, get=self._get_group, patch=lambda *a, **k: None)
+        self.users = SimpleNamespace(list=self._list_users,
+                                     get=lambda i: SimpleNamespace(user_name=self.users_[i]))
+        self.service_principals = SimpleNamespace(list=self._list_sps,
+                                                  get=lambda i: SimpleNamespace(application_id=self.sps_[i]))
+
+    @staticmethod
+    def _value(flt):
+        return flt.split(" eq ", 1)[1].strip('"')
+
+    def _list_groups(self, filter):
+        return [g for g in self.groups_.values() if g.display_name == self._value(filter)]
+
+    def _get_group(self, gid):
+        self.group_gets += 1
+        return self.groups_[gid]
+
+    def _list_users(self, filter):
+        return [SimpleNamespace(id=i) for i, n in self.users_.items() if n == self._value(filter)]
+
+    def _list_sps(self, filter):
+        assert filter.startswith("applicationId eq ")
+        return [SimpleNamespace(id=i) for i, a in self.sps_.items() if a == self._value(filter)]
+
+
+def test_is_member_matches_ids_not_display_names():
+    g = GroupManager([], client=FakeAccount())
+    assert g.is_member("budget_stewards", "alice@corp.example")
+    assert not g.is_member("budget_stewards", "mallory@corp.example")       # display-name lookalike
+    assert g.is_member("budget_stewards", "11111111-2222-3333-4444-555555555555")  # SP by application ID
+    assert not g.is_member("budget_stewards", "nobody@corp.example")
+    assert not g.is_member("no-such-group", "alice@corp.example")
+
+
+def test_is_member_caches_group_reads():
+    acct = FakeAccount()
+    g = GroupManager([], client=acct)
+    for _ in range(5):
+        g.is_member("budget_stewards", "alice@corp.example")
+    assert acct.group_gets == 1
+
+
+def test_members_resolve_users_and_service_principals():
+    g = GroupManager(["budget_stewards"], client=FakeAccount())
+    assert g.members("budget_stewards") == {"alice@corp.example", "11111111-2222-3333-4444-555555555555",
+                                            "99999999-0000-0000-0000-000000000000"}
+
+
+def test_writes_outside_the_tier_set_are_refused():
+    g = GroupManager(["power_users"], client=FakeAccount())
+    with pytest.raises(ValueError):
+        g.add("alice@corp.example", "budget_stewards")
+
+
+# ---------------------------------------------------------------------------
+# Reconcile: notify once per over-budget period
+# ---------------------------------------------------------------------------
+
+def test_reconcile_notifies_once_then_clears():
+    from jobs.reconcile_tiers import reconcile
+
+    state = {"over": True}
+    store = SimpleNamespace(ent={}, has_open_request=lambda p: False)
+    store.get_entitlement = lambda p: store.ent.get(p)
+    store.set_entitlement = lambda p, t, s: store.ent.__setitem__(p, (t, s))
+    hits = []
+
+    def record_budget_hit(p):
+        hits.append(p)
+        store.set_entitlement(p, "tier-2", "over_pending")
+
+    tier2 = CFG.tiers[1]
+    esc = SimpleNamespace(current_tier=lambda p: tier2, record_budget_hit=record_budget_hit)
+    verifier = SimpleNamespace(check=lambda p, t: SimpleNamespace(over_threshold=state["over"]))
+    groups = SimpleNamespace(members=lambda g: {"u@x"} if g == tier2.group else set())
+
+    first = reconcile(CFG, verifier, groups, store, esc)
+    second = reconcile(CFG, verifier, groups, store, esc)
+    assert hits == ["u@x"] and first["notified"] == 1 and second["notified"] == 0
+
+    state["over"] = False                                    # e.g. the monthly reset
+    third = reconcile(CFG, verifier, groups, store, esc)
+    assert third["cleared"] == 1 and store.ent["u@x"] == ("tier-2", "active")
+
+
+# ---------------------------------------------------------------------------
+# API: identity comes from the verified header, decisions are validated
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def api():
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from app import serve
+    from app.budget.escalation import Escalator
+    from test_escalation import FakeGroups, FakeNotifier, FakeStore, FakeSystables
+
+    stewards = FakeGroups()
+    stewards.is_member = lambda group, principal: principal == "steward@x"
+    esc = Escalator(CFG, FakeSystables(), FakeGroups(), FakeStore(), FakeNotifier(), app_url="http://app")
+    serve.app.state.cfg, serve.app.state.groups, serve.app.state.escalator = CFG, stewards, esc
+    serve.app.state.store, serve.app.state.dev_principal = esc._store, None
+    return TestClient(serve.app), esc          # not a context manager: skips the real startup
+
+
+def _as(email):
+    return {"X-Forwarded-Email": email}
+
+
+def test_budget_hit_uses_the_caller_not_the_body(api):
+    client, esc = api
+    r = client.post("/api/events/budget-hit", json={"principal": "victim@x", "tier": "tier-3"}, headers=_as("u@x"))
+    assert r.status_code == 200 and r.json()["tier"] == "tier-1"
+    assert list(esc._store.entitlements) == ["u@x"]
+    assert client.post("/api/events/budget-hit", json={"principal": "victim@x"}).status_code == 401
+
+
+def test_decisions_are_validated_and_self_approval_is_forbidden(api):
+    client, esc = api
+    rid = client.post("/api/request-elevation", headers=_as("steward@x")).json()["request_id"]
+    assert client.post(f"/api/approvals/{rid}", json={"decision": "approved"}, headers=_as("steward@x")).status_code == 403
+    rid2 = client.post("/api/request-elevation", headers=_as("u@x")).json()["request_id"]
+    assert client.post(f"/api/approvals/{rid2}", json={"decision": "yes"}, headers=_as("steward@x")).status_code == 422
+    assert client.post(f"/api/approvals/{rid2}", json={"decision": "approved"}, headers=_as("u@x")).status_code == 403
+    assert client.post("/api/approvals/nope", json={"decision": "approved"}, headers=_as("steward@x")).status_code == 404
+    assert client.post(f"/api/approvals/{rid2}", json={"decision": "approved"}, headers=_as("steward@x")).status_code == 200
+    assert client.post(f"/api/approvals/{rid2}", json={"decision": "denied"}, headers=_as("steward@x")).status_code == 409
+    assert esc._g.adds == [("u@x", CFG.tiers[1].group)]
