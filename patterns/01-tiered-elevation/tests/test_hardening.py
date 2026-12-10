@@ -30,7 +30,12 @@ class RecordingSql:
 
     def execute_statement(self, warehouse_id, statement, wait_timeout, parameters=None):
         self.calls.append((statement, {p.name: p.value for p in parameters or []}))
-        return SimpleNamespace(result=SimpleNamespace(data_array=self._rows))
+        return SimpleNamespace(statement_id="s-1", status=_status("SUCCEEDED"),
+                               result=SimpleNamespace(data_array=self._rows))
+
+
+def _status(state, message=None):
+    return SimpleNamespace(state=SimpleNamespace(value=state), error=SimpleNamespace(message=message))
 
 
 def _store(rows=None):
@@ -73,6 +78,66 @@ def test_systables_parameterizes_principal_and_services():
     assert NASTY not in statement and "svc'" not in statement
     assert ":svc0, :svc1" in statement and params == {"principal": NASTY, "svc0": "c.s.svc'", "svc1": "c.s.other"}
     assert out["total_usd"] == pytest.approx(5.0 + 2.5) and out["calls"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Statement status: anything but SUCCEEDED raises (no silent "no rows")
+# ---------------------------------------------------------------------------
+
+class ScriptedSql:
+    """Returns the scripted states in order: the first from execute_statement, the rest from polls."""
+
+    def __init__(self, *states, rows=None):
+        self._states, self._rows, self.polls, self.canceled = list(states), rows or [], 0, []
+
+    def _resp(self):
+        state = self._states.pop(0) if len(self._states) > 1 else self._states[0]
+        return SimpleNamespace(statement_id="s-1", status=_status(state, f"boom {state}"),
+                               result=SimpleNamespace(data_array=self._rows) if state == "SUCCEEDED" else None)
+
+    def execute_statement(self, warehouse_id, statement, wait_timeout, parameters=None):
+        return self._resp()
+
+    def get_statement(self, statement_id):
+        self.polls += 1
+        return self._resp()
+
+    def cancel_execution(self, statement_id):
+        self.canceled.append(statement_id)
+
+
+def _scripted_store(sql):
+    return Store(CFG, warehouse_id="wh", client=SimpleNamespace(statement_execution=sql))
+
+
+@pytest.mark.parametrize("state", ["FAILED", "CANCELED", "CLOSED"])
+def test_failed_statements_raise_instead_of_reading_as_no_rows(state):
+    from app.core.statements import StatementFailed
+    store = _scripted_store(ScriptedSql(state))
+    with pytest.raises(StatementFailed, match=state):
+        store.has_open_request("u@x")          # would otherwise return False
+    with pytest.raises(StatementFailed):
+        store.create_request("u@x", "tier-1", "tier-2", 1.0)   # would otherwise be lost silently
+    st = SystemTables(warehouse_id="wh", client=SimpleNamespace(statement_execution=ScriptedSql(state)))
+    with pytest.raises(StatementFailed):
+        st.usage_breakdown("u@x", ["c.s.svc"], "month_to_date", {})
+
+
+def test_pending_statements_are_polled_until_they_succeed(monkeypatch):
+    from app.core import statements
+    monkeypatch.setattr(statements.time, "sleep", lambda s: None)
+    sql = ScriptedSql("PENDING", "RUNNING", "SUCCEEDED", rows=[["1"]])
+    assert _scripted_store(sql).has_open_request("u@x") is True
+    assert sql.polls == 2 and not sql.canceled
+
+
+def test_statements_still_running_at_the_deadline_are_canceled_and_raise(monkeypatch):
+    from app.core import statements
+    monkeypatch.setattr(statements.time, "sleep", lambda s: None)
+    sql = ScriptedSql("RUNNING")
+    with pytest.raises(statements.StatementFailed, match="RUNNING"):
+        statements.run(sql, "wh", "SELECT 1", max_wait=0)
+    assert sql.canceled == ["s-1"]
 
 
 def test_only_usage_tokens_spend_source_is_accepted(tmp_path):

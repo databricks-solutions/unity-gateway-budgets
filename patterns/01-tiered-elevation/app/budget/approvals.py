@@ -20,6 +20,7 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementParameterListItem
 
 from app.budget.config import Config
+from app.core import statements
 
 DECISIONS = ("approved", "denied")
 
@@ -68,15 +69,17 @@ class Store:
         self._w = client or WorkspaceClient()
 
     def _exec(self, statement: str, **params):
-        """Run a statement; keyword arguments become :name parameters (floats as DOUBLE)."""
+        """Run a statement; keyword arguments become :name parameters (floats as DOUBLE).
+
+        Raises statements.StatementFailed unless the statement SUCCEEDED, so a failed write is
+        never lost silently and a failed read never looks like "no rows".
+        """
         items = [_param(k, v, "DOUBLE" if isinstance(v, float) else "STRING") for k, v in params.items()]
-        return self._w.statement_execution.execute_statement(
-            warehouse_id=self._wh, statement=statement, parameters=items or None, wait_timeout="50s"
-        )
+        return statements.run(self._w.statement_execution, self._wh, statement, items or None)
 
     @staticmethod
     def _rows(resp) -> list:
-        return (resp.result.data_array if resp.result else None) or []
+        return statements.rows(resp)
 
     # --- approvals -------------------------------------------------------
     def create_request(self, principal: str, from_tier: str, to_tier: str, spend: float) -> str:

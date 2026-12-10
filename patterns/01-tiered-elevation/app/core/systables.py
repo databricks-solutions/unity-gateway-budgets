@@ -16,6 +16,8 @@ import os
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementParameterListItem
 
+from app.core import statements
+
 
 class SystemTables:
     def __init__(self, warehouse_id: str | None = None, client: WorkspaceClient | None = None):
@@ -47,10 +49,8 @@ class SystemTables:
             GROUP BY destination_model
             ORDER BY out_tok DESC
         """
-        resp = self._w.statement_execution.execute_statement(
-            warehouse_id=self._wh, statement=stmt, parameters=params, wait_timeout="50s"
-        )
-        return (resp.result.data_array if resp.result else None) or []
+        resp = statements.run(self._w.statement_execution, self._wh, stmt, params)   # raises unless SUCCEEDED
+        return statements.rows(resp)
 
     def token_spend_usd(self, principal: str, services: list[str], window: str, price_map: dict) -> float:
         """Estimated USD for the principal on the tier services: tokens x price map."""
