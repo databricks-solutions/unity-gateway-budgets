@@ -184,6 +184,9 @@ then run `checks/probe.py --profile <identity> --service <service> --calls 10` a
 Budgets aren't hard caps: enforcement uses a near-real-time estimate, so a few calls may pass after a
 limit, and calls already running finish.
 
+A service principal used as a test identity needs the `workspace-access` entitlement in the workspace
+(an account-level assignment alone doesn't give it), plus USE CATALOG / USE SCHEMA on the parents.
+
 ## Monitor
 
 `sql/monitoring.sql` has month-to-date usage per project and model, per person inside a project,
@@ -216,8 +219,10 @@ Developers can run `ug usage --all` to see every limit that applies to them.
   `databricks-product: genie` budget), not toward project budgets.
 
 - **Override amounts are rounded to cents.** Thresholds keep fractions of a cent (0.005), but a
-  per-user override of 0.015 is stored as 0.02, so Terraform shows a diff on every plan. Use whole
-  cents for overrides.
+  per-user override of 0.015 is stored as 0.02 and returned as "0.02". The module sends overrides in
+  that form; use whole cents.
+- **Changes take a few minutes to apply.** In testing, a raised threshold applied after about
+  3 minutes and a new group membership (for `EXECUTE` through the project group) after about 7.
 - **New workspaces need a few minutes.** Right after a workspace is created, Unity Gateway calls can
   return `404 METASTORE_DOES_NOT_EXIST` even though Unity Catalog works. It cleared after about
   10 minutes in testing.
@@ -228,8 +233,17 @@ Developers can run `ug usage --all` to see every limit that applies to them.
 
 - `databricks_budget` matches `alert_configurations` by position. Don't reorder them in place; the
   module always emits warnings, project total, per-user monthly, per-user daily.
-- Budgets created before an early-November 2026 server-side fix may come back in a different alert
-  order and fail to update. Recreate them.
+- **Changing a threshold amount reorders the alerts.** The API gives the changed alert a new ID and
+  moves it to the end of the list. Because the provider matches by position, the next plan shows
+  changes to every alert, and the apply fails with `Alert time period cannot be updated` (or
+  similar). Changing an override doesn't do this. Until the provider matches alerts by ID, recreate
+  the budget after a threshold change:
+  `terraform apply -replace='module.project["<project-id>"].databricks_budget.this'`. This gives the
+  budget a new ID and recreates its Budget Manager rule set. (Not yet checked: whether the new budget
+  starts from the month-to-date spend.)
+- **Manage inference tables in the route** (`inference_table` on a `models` entry). The module owns
+  the whole service config, so an inference table added outside Terraform is removed on the next
+  apply.
 - Service policies (guardrails attached in the UI) aren't in the model service schema. Check that an
   apply leaves them in place on your provider version.
 - The model service is owned by the identity that creates it. Run Terraform as a service principal
@@ -249,6 +263,10 @@ Developers can run `ug usage --all` to see every limit that applies to them.
 | Email and Block actions on the same threshold | Pass: the API accepts and stores both actions on the project-total threshold |
 | `check_setup.py` against real resources | Pass: no `UNBUDGETED` or `OVERLAP` for the project and personal services |
 | Pilot test 1 (member, hosted model) | Pass: 200 |
-| Pilot test 3 (per-user block) | Pass for one identity: the per-user daily limit ($0.005) blocked after about 65 calls with `403 PERMISSION_DENIED`, naming the budget and limit. Member B still getting 200 not yet tested |
+| Pilot test 3 (per-user block) | Pass: a member was blocked at the per-user limit (`403 PERMISSION_DENIED`, naming the budget and the limit) while another member still got 200 |
+| Pilot test 4 (project total) | Pass: a member whose own limit was higher was blocked at the project total |
 | Pilot test 5 (scopes don't overlap) | Pass for one identity: while blocked on the project service, the same user still got 200 on the shared (personal-tier) service |
-| Pilot tests 2, 4, 6, 7, 8 | Not yet run (need an external provider service, a second identity to reach the project total, and a service with guardrails / rate limits / an inference table) |
+| Pilot test 6 (non-member) | Pass: `403` "does not have permission to use model service", even with USE CATALOG / USE SCHEMA |
+| Pilot test 8 (rate limits, inference table) | Pass: members get 200 from a project service with a per-user rate limit and an inference table. Guardrails not tested |
+| Changing limits with Terraform | Override changes update in place. Changing a threshold amount breaks the next update; see Terraform specifics |
+| Pilot tests 2, 7 | Not yet run (need an external model provider service) |

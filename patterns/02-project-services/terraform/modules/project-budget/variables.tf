@@ -95,6 +95,12 @@ variable "models" {
       requests       = optional(number)
       tokens         = optional(number)
     })), [])
+    # Payload logging. Manage it here: the module owns the whole service config, so an inference
+    # table added outside Terraform is removed on the next apply. Parent and prefix are immutable.
+    inference_table = optional(object({
+      parent            = string
+      table_name_prefix = string
+    }))
   }))
 
   validation {

@@ -74,7 +74,8 @@ resource "databricks_ai_gateway_model_service" "this" {
         destinations = each.value.model.fallback_destinations
       } : null
     }
-    rate_limits = length(each.value.model.rate_limits) > 0 ? each.value.model.rate_limits : null
+    rate_limits     = length(each.value.model.rate_limits) > 0 ? each.value.model.rate_limits : null
+    inference_table = each.value.model.inference_table
   }
 }
 
@@ -125,11 +126,13 @@ data "databricks_service_principal" "override" {
   application_id = each.key
 }
 
+# The API stores overrides rounded to cents and returns them as "800.00", so send the same form
+# (tostring(800) would show a diff on every plan).
 locals {
   principal_overrides = concat(
-    [for k, v in var.per_user_overrides.users : { principal_id = data.databricks_user.override[k].id, override_threshold = tostring(v) }],
-    [for k, v in var.per_user_overrides.groups : { principal_id = data.databricks_group.override[k].id, override_threshold = tostring(v) }],
-    [for k, v in var.per_user_overrides.service_principals : { principal_id = data.databricks_service_principal.override[k].id, override_threshold = tostring(v) }],
+    [for k, v in var.per_user_overrides.users : { principal_id = data.databricks_user.override[k].id, override_threshold = format("%.2f", v) }],
+    [for k, v in var.per_user_overrides.groups : { principal_id = data.databricks_group.override[k].id, override_threshold = format("%.2f", v) }],
+    [for k, v in var.per_user_overrides.service_principals : { principal_id = data.databricks_service_principal.override[k].id, override_threshold = format("%.2f", v) }],
   )
 }
 

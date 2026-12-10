@@ -102,7 +102,7 @@ run "full_project" {
   }
 
   assert {
-    condition     = [for o in databricks_budget.this.alert_configurations[4].principal_overrides : o.override_threshold] == ["800"]
+    condition     = [for o in databricks_budget.this.alert_configurations[4].principal_overrides : o.override_threshold] == ["800.00"]
     error_message = "Bob's override should sit on the per-user monthly alert."
   }
 

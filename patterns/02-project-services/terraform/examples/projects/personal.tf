@@ -55,7 +55,7 @@ resource "databricks_budget" "personal" {
       for_each = var.personal.tier_groups
       content {
         principal_id       = data.databricks_group.tier[principal_overrides.key].id
-        override_threshold = tostring(principal_overrides.value)
+        override_threshold = format("%.2f", principal_overrides.value)
       }
     }
 
