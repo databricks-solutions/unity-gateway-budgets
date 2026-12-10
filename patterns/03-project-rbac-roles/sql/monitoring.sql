@@ -71,12 +71,14 @@ ORDER BY requester_type, tokens DESC;
 
 
 -- 4. Who is acting under a project role (the human behind the role), from the audit log.
---    Unity Catalog events made under a role carry run_by (the person or SP) and run_as (the role).
---    The gateway's own token check (accounts.oidcTokenAuthorization) has run_as only, so it is
---    excluded here.
+--    Events made under a role carry run_by (the person or SP) and run_as (the role). The
+--    gateway's own token check (accounts.oidcTokenAuthorization) has run_as only, so it is
+--    excluded here. model_calls counts gateway model calls (ai-gateway queryModel); for tokens
+--    and spend per person, use query 7.
 SELECT
   identity_metadata.run_as                AS project_role,
   identity_metadata.run_by                AS actual_principal,
+  COUNT_IF(service_name = 'ai-gateway' AND action_name = 'queryModel') AS model_calls,
   COUNT(*)                                AS events,
   COUNT_IF(action_name = 'authzEval')     AS gateway_authz_checks,
   MIN(event_time)                         AS first_seen,
@@ -125,41 +127,52 @@ ORDER BY event_time;
 
 
 -- 7. Per-person split of a project's usage (exact).
---    Each gateway call under a role writes an audit event (service_name 'ai-gateway', action
---    'queryModel') whose request_id equals system.ai_gateway.usage.request_id. The audit event
---    holds the person (run_by) and the role (run_as); the usage row holds the tokens. Join them on
---    request_id. Audit trails real time by ~15 minutes to over an hour and can arrive out of
---    order; usage by ~20 minutes to a few hours. Rows without audit yet show as
---    '<audit not yet available>'.
+--    Each gateway call writes an audit event (service_name 'ai-gateway', action 'queryModel')
+--    whose request_id equals system.ai_gateway.usage.request_id. The audit event holds the person
+--    or service principal (run_by); the usage row holds the tokens. Join them on request_id.
+--    - Audit trails real time by ~15 minutes to over an hour and can arrive out of order; usage
+--      by ~20 minutes to a few hours. Recent rows without an audit event yet show as
+--      '<audit pending>'; older ones as '<no audit match>' (worth investigating).
+--    - The audit side is bounded with a one-day margin (event_date for pruning, event_time for
+--      the window), so a session time zone ahead of UTC doesn't drop rows near the window start.
+--    - One audit row is kept per request_id, so a redelivered event can't double-count a call.
+--    - calls counts successful calls; failed_calls counts rejected ones (for example budget
+--      blocks), which carry no tokens.
+--    - Prices are USD per 1M tokens and must match query 1 and pattern 1's price map. Models
+--      that match no pattern use the default (Opus) price, which overstates rather than
+--      understates spend.
 WITH u AS (
-  SELECT request_id, requester, destination_model, input_tokens, output_tokens, total_tokens
+  SELECT request_id, event_time, requester, destination_model, status_code,
+         input_tokens, output_tokens, total_tokens
   FROM system.ai_gateway.usage
   WHERE requester = :project_group
     AND requester_type = 'USER_GROUP'
     AND event_time >= :start_ts
 ),
 a AS (
-  SELECT request_id,
-         identity_metadata.run_by AS run_by,
-         identity_metadata.run_as AS run_as
+  SELECT request_id, identity_metadata.run_by AS run_by
   FROM system.access.audit
   WHERE service_name = 'ai-gateway'
     AND action_name = 'queryModel'
-    AND identity_metadata.run_as = :project_group
-    AND event_date >= to_date(:start_ts)
+    AND event_date >= date_sub(to_date(:start_ts), 1)                 -- partition pruning
+    AND event_time >= CAST(:start_ts AS TIMESTAMP) - INTERVAL 1 DAY
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY request_id ORDER BY event_time) = 1
 )
 SELECT
   u.requester                                        AS project_role,
-  COALESCE(a.run_by, '<audit not yet available>')    AS actual_principal,
-  COUNT(*)                                           AS calls,
+  CASE WHEN a.run_by IS NOT NULL THEN a.run_by
+       WHEN u.event_time >= current_timestamp() - INTERVAL 3 HOURS THEN '<audit pending>'
+       ELSE '<no audit match>' END                   AS actual_principal,
+  COUNT_IF(u.status_code < 400)                      AS calls,
+  COUNT_IF(u.status_code >= 400)                     AS failed_calls,
   SUM(u.total_tokens)                                AS tokens,
   ROUND(SUM(
-    u.input_tokens / 1e6 *
+    COALESCE(u.input_tokens, 0) / 1e6 *
       CASE WHEN u.destination_model ILIKE '%opus%'   THEN 8.20
            WHEN u.destination_model ILIKE '%sonnet%' THEN 3.27
            WHEN u.destination_model ILIKE '%haiku%'  THEN 1.63
            ELSE 8.20 END
-    + u.output_tokens / 1e6 *
+    + COALESCE(u.output_tokens, 0) / 1e6 *
       CASE WHEN u.destination_model ILIKE '%opus%'   THEN 41.00
            WHEN u.destination_model ILIKE '%sonnet%' THEN 16.34
            WHEN u.destination_model ILIKE '%haiku%'  THEN 8.17
