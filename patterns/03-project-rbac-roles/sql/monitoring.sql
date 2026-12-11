@@ -15,7 +15,9 @@
 
 -- 1. Project spend, month to date, per role (estimated USD from tokens x price map).
 --    Databricks-hosted pay-per-token models have no per-user USD table, so spend is derived from
---    tokens. Keep the price map in sync with config/tiers.yaml (USD per 1M tokens).
+--    tokens. List prices, USD per 1M tokens at $0.07/DBU (base region, global processing; other
+--    regions and clouds differ, see system.billing.list_prices, and in-geo processing adds 10% on
+--    most models). Keep in sync with query 7 and pattern 1's config/tiers.example.yaml.
 SELECT
   requester                                          AS project_role,
   destination_model,
@@ -24,15 +26,29 @@ SELECT
   SUM(output_tokens)                                 AS out_tok,
   ROUND(
     SUM(input_tokens) / 1e6 *
-      CASE WHEN destination_model ILIKE '%opus%'   THEN 8.20
-           WHEN destination_model ILIKE '%sonnet%' THEN 3.27
-           WHEN destination_model ILIKE '%haiku%'  THEN 1.63
-           ELSE 8.20 END
+      CASE WHEN destination_model ILIKE '%fable-5_2%'  THEN 8.00
+           WHEN destination_model ILIKE '%fable%'      THEN 10.00
+           WHEN destination_model ILIKE '%opus-5_5%'   THEN 4.00
+           WHEN destination_model ILIKE '%opus-4_1%'   THEN 15.00
+           WHEN destination_model ILIKE '%opus-4'      THEN 15.00
+           WHEN destination_model ILIKE '%opus%'       THEN 5.00
+           WHEN destination_model ILIKE '%sonnet-5%'   THEN 2.00
+           WHEN destination_model ILIKE '%sonnet%'     THEN 3.00
+           WHEN destination_model ILIKE '%haiku-5_5%'  THEN 0.50
+           WHEN destination_model ILIKE '%haiku%'      THEN 1.00
+           ELSE 15.00 END
     + SUM(output_tokens) / 1e6 *
-      CASE WHEN destination_model ILIKE '%opus%'   THEN 41.00
-           WHEN destination_model ILIKE '%sonnet%' THEN 16.34
-           WHEN destination_model ILIKE '%haiku%'  THEN 8.17
-           ELSE 41.00 END
+      CASE WHEN destination_model ILIKE '%fable-5_2%'  THEN 40.00
+           WHEN destination_model ILIKE '%fable%'      THEN 50.00
+           WHEN destination_model ILIKE '%opus-5_5%'   THEN 20.00
+           WHEN destination_model ILIKE '%opus-4_1%'   THEN 75.00
+           WHEN destination_model ILIKE '%opus-4'      THEN 75.00
+           WHEN destination_model ILIKE '%opus%'       THEN 25.00
+           WHEN destination_model ILIKE '%sonnet-5%'   THEN 10.00
+           WHEN destination_model ILIKE '%sonnet%'     THEN 15.00
+           WHEN destination_model ILIKE '%haiku-5_5%'  THEN 2.50
+           WHEN destination_model ILIKE '%haiku%'      THEN 5.00
+           ELSE 75.00 END
   , 4)                                               AS est_usd
 FROM system.ai_gateway.usage
 WHERE requester_type = 'USER_GROUP'
@@ -138,9 +154,9 @@ ORDER BY event_time;
 --    - One audit row is kept per request_id, so a redelivered event can't double-count a call.
 --    - calls counts successful calls; failed_calls counts rejected ones (for example budget
 --      blocks), which carry no tokens.
---    - Prices are USD per 1M tokens and must match query 1 and pattern 1's price map. Models
---      that match no pattern use the default (Opus) price, which overstates rather than
---      understates spend.
+--    - Prices are list prices in USD per 1M tokens and must match query 1 and pattern 1's price
+--      map. Models that match no pattern use the highest rate (Opus 4/4.1), which overstates
+--      rather than understates spend.
 WITH u AS (
   SELECT request_id, event_time, requester, destination_model, status_code,
          input_tokens, output_tokens, total_tokens
@@ -168,15 +184,29 @@ SELECT
   SUM(u.total_tokens)                                AS tokens,
   ROUND(SUM(
     COALESCE(u.input_tokens, 0) / 1e6 *
-      CASE WHEN u.destination_model ILIKE '%opus%'   THEN 8.20
-           WHEN u.destination_model ILIKE '%sonnet%' THEN 3.27
-           WHEN u.destination_model ILIKE '%haiku%'  THEN 1.63
-           ELSE 8.20 END
+      CASE WHEN u.destination_model ILIKE '%fable-5_2%'  THEN 8.00
+           WHEN u.destination_model ILIKE '%fable%'      THEN 10.00
+           WHEN u.destination_model ILIKE '%opus-5_5%'   THEN 4.00
+           WHEN u.destination_model ILIKE '%opus-4_1%'   THEN 15.00
+           WHEN u.destination_model ILIKE '%opus-4'      THEN 15.00
+           WHEN u.destination_model ILIKE '%opus%'       THEN 5.00
+           WHEN u.destination_model ILIKE '%sonnet-5%'   THEN 2.00
+           WHEN u.destination_model ILIKE '%sonnet%'     THEN 3.00
+           WHEN u.destination_model ILIKE '%haiku-5_5%'  THEN 0.50
+           WHEN u.destination_model ILIKE '%haiku%'      THEN 1.00
+           ELSE 15.00 END
     + COALESCE(u.output_tokens, 0) / 1e6 *
-      CASE WHEN u.destination_model ILIKE '%opus%'   THEN 41.00
-           WHEN u.destination_model ILIKE '%sonnet%' THEN 16.34
-           WHEN u.destination_model ILIKE '%haiku%'  THEN 8.17
-           ELSE 41.00 END
+      CASE WHEN u.destination_model ILIKE '%fable-5_2%'  THEN 40.00
+           WHEN u.destination_model ILIKE '%fable%'      THEN 50.00
+           WHEN u.destination_model ILIKE '%opus-5_5%'   THEN 20.00
+           WHEN u.destination_model ILIKE '%opus-4_1%'   THEN 75.00
+           WHEN u.destination_model ILIKE '%opus-4'      THEN 75.00
+           WHEN u.destination_model ILIKE '%opus%'       THEN 25.00
+           WHEN u.destination_model ILIKE '%sonnet-5%'   THEN 10.00
+           WHEN u.destination_model ILIKE '%sonnet%'     THEN 15.00
+           WHEN u.destination_model ILIKE '%haiku-5_5%'  THEN 2.50
+           WHEN u.destination_model ILIKE '%haiku%'      THEN 5.00
+           ELSE 75.00 END
   ), 4)                                              AS est_usd
 FROM u
 LEFT JOIN a USING (request_id)
