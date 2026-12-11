@@ -53,7 +53,35 @@ def run(sql_api, warehouse_id: str, statement: str, parameters=None,
     return resp
 
 
-def rows(resp) -> list:
-    """The inline result rows of a succeeded statement (empty for DML without output)."""
+def rows(resp, sql_api=None) -> list:
+    """All result rows of a succeeded statement (empty for a statement without output).
+
+    The API returns large results in chunks. With `sql_api` given, every further chunk is
+    fetched (`next_chunk_index`); without it, a result that has more chunks raises instead of
+    being cut short silently.
+    """
     result = getattr(resp, "result", None)
-    return (getattr(result, "data_array", None) if result else None) or []
+    out = list((getattr(result, "data_array", None) if result else None) or [])
+    nxt = getattr(result, "next_chunk_index", None) if result else None
+    while nxt is not None:
+        if sql_api is None:
+            raise StatementFailed("result has more chunks; pass sql_api to read them all")
+        chunk = sql_api.get_statement_result_chunk_n(resp.statement_id, nxt)
+        out.extend(getattr(chunk, "data_array", None) or [])
+        nxt = getattr(chunk, "next_chunk_index", None)
+    return out
+
+
+def affected_rows(resp) -> int:
+    """Rows changed by a succeeded UPDATE / DELETE / MERGE (its `num_affected_rows` output).
+
+    Returns 0 when the count is missing, so a caller that acts only on "a row changed" fails
+    closed.
+    """
+    data = rows(resp)
+    cols = getattr(getattr(getattr(resp, "manifest", None), "schema", None), "columns", None) or []
+    idx = next((i for i, c in enumerate(cols) if getattr(c, "name", None) == "num_affected_rows"), 0)
+    try:
+        return int(data[0][idx])
+    except (IndexError, TypeError, ValueError):
+        return 0

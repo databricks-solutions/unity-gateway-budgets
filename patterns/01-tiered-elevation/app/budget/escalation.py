@@ -123,7 +123,9 @@ class Escalator:
         to = self._cfg.tier_by_name(appr.to_tier)
         if decision == "approved" and (to is None or not to.group):
             raise ValueError(f"target tier {appr.to_tier!r} has no override group in the config")
-        self._store.decide(request_id, approver, decision, reason)
+        if not self._store.decide(request_id, approver, decision, reason):
+            # Someone else decided it between the read above and the UPDATE: change nothing.
+            raise RequestNotPending("request was decided by someone else just now")
 
         if decision != "approved":
             self._n.decision(appr.principal, appr.from_tier, appr.to_tier, "denied",

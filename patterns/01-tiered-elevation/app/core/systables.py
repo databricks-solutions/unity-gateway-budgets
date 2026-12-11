@@ -49,8 +49,9 @@ class SystemTables:
             GROUP BY destination_model
             ORDER BY out_tok DESC
         """
-        resp = statements.run(self._w.statement_execution, self._wh, stmt, params)   # raises unless SUCCEEDED
-        return statements.rows(resp)
+        sql_api = self._w.statement_execution
+        resp = statements.run(sql_api, self._wh, stmt, params)   # raises unless SUCCEEDED
+        return statements.rows(resp, sql_api)
 
     def token_spend_usd(self, principal: str, services: list[str], window: str, price_map: dict) -> float:
         """Estimated USD for the principal on the tier services: tokens x price map."""

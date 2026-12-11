@@ -77,9 +77,8 @@ class Store:
         items = [_param(k, v, "DOUBLE" if isinstance(v, float) else "STRING") for k, v in params.items()]
         return statements.run(self._w.statement_execution, self._wh, statement, items or None)
 
-    @staticmethod
-    def _rows(resp) -> list:
-        return statements.rows(resp)
+    def _rows(self, resp) -> list:
+        return statements.rows(resp, self._w.statement_execution)   # every chunk, not just the first
 
     # --- approvals -------------------------------------------------------
     def create_request(self, principal: str, from_tier: str, to_tier: str, spend: float) -> str:
@@ -116,14 +115,30 @@ class Store:
             principal=principal))
         return bool(rows and int(rows[0][0]) > 0)
 
-    def decide(self, request_id: str, approver: str, decision: str, reason: str | None) -> None:
+    def decide(self, request_id: str, approver: str, decision: str, reason: str | None) -> bool:
+        """Record a decision on a pending request. True if this call decided it.
+
+        False means the request was no longer pending when the UPDATE ran (for example another
+        steward decided it a moment earlier); the caller must then change nothing else.
+        """
         if decision not in DECISIONS:
             raise ValueError(f"decision must be one of {DECISIONS}")
-        self._exec(f"""
+        update = f"""
             UPDATE {self._cfg.fqn_approvals}
             SET status = :decision, approver = :approver, reason = :reason, decided_at = current_timestamp()
             WHERE request_id = :rid AND status = 'pending'
-        """, decision=decision, approver=approver, reason=reason or None, rid=request_id)
+        """
+        params = dict(decision=decision, approver=approver, reason=reason or None, rid=request_id)
+        try:
+            resp = self._exec(update, **params)
+        except statements.StatementFailed as exc:
+            # Two decisions at the same moment: Delta fails one of the UPDATEs with a
+            # DELTA_CONCURRENT_* conflict. Run it once more; it then changes 0 rows if the other
+            # decision won, or decides the request if the conflict was with an unrelated write.
+            if "DELTA_CONCURRENT" not in str(exc):
+                raise
+            resp = self._exec(update, **params)
+        return statements.affected_rows(resp) > 0
 
     # --- entitlement (user_tier) ----------------------------------------
     def get_entitlement(self, principal: str) -> tuple[str, str] | None:

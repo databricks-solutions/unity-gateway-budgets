@@ -118,7 +118,12 @@ JSON APIs: `/api/me`, `/api/usage`, `/api/notifications` (plus `/read`), `/api/r
 `/api/request-elevation`, `/api/approvals`, `/api/approvals/{id}`, `/api/events/budget-hit`.
 Identity on every call is the verified `X-Forwarded-Email` (a user's email, or a service
 principal's application ID); request bodies never name a principal. A steward can't approve or
-deny their own request.
+deny their own request, and the approver view shows no buttons for it. If two stewards decide
+the same request at once, only the first decision takes effect; the second gets a 409.
+
+Stewards are the **direct** members of the stewards group. Members of a nested group (for
+example an IdP-synced group added inside it) are not recognised, so add people or service
+principals to the stewards group itself. This fails closed: a nested member simply can't approve.
 
 ## Example deployment values
 
@@ -261,7 +266,7 @@ catalog: main
 schema:  budget_override
 spend:
   source: usage_tokens
-  price_map: { "*opus*": { input: 8.20, output: 41.00 } }   # about $0.104/DBU, in-geo Opus
+  price_map: { "*opus*": { input: 5.00, output: 25.00 } }   # list price, USD per 1M tokens (see the example config)
 stewards_group: budget_stewards
 tiers:
   - { name: tier-1, group: "",           service: ...common_tier_model_service, threshold_usd: 1, escalation: approval, notify: steward }
@@ -282,9 +287,11 @@ detection matches the native block.
 - `external_model_spend` covers external (BYOK) providers only. Databricks-hosted pay-per-token
   foundation models are not in it, so there is no per-user USD system table for those. The only
   per-user signal is token counts in `system.ai_gateway.usage`, multiplied by a price map.
-- Price-map calibration matters. PPT pricing is in DBU per 1M tokens, times your DBU rate.
-  Measured here at roughly $0.104/DBU (a $6 block corresponded to about 57.6 DBU of Opus).
-  This feeds only the reconcile backstop; the 403 trigger needs no spend math.
+- Budgets count spend at list price, so the price map uses list prices: the DBU per 1M tokens
+  from the [pricing page](https://www.databricks.com/product/pricing/proprietary-foundation-model-serving)
+  times your list price per DBU ($0.07 in the base region; look up your SKU in
+  `system.billing.list_prices`), plus 10% for regional (in-geo) processing on most models.
+  This feeds only the reconcile backstop and the usage view; the 403 trigger needs no spend math.
 - Tier groups are account groups, so membership is managed through the account SCIM API with a
   dedicated account service principal. Workspace SCIM is refused for account groups.
 - On Databricks Apps, bind the port to `$DATABRICKS_APP_PORT` (substituted at runtime), not a

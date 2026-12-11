@@ -56,7 +56,10 @@ class FakeStore:
         return Approval(rid, r["principal"], r["from_tier"], r["to_tier"], r["status"], None, None) if r else None
 
     def decide(self, rid, approver, decision, reason):
+        if self.requests[rid]["status"] != "pending":     # like UPDATE ... WHERE status = 'pending'
+            return False
         self.requests[rid]["status"] = decision
+        return True
 
     def has_open_request(self, principal):
         return any(r["principal"] == principal and r["status"] == "pending" for r in self.requests.values())

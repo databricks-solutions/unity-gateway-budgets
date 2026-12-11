@@ -11,6 +11,7 @@ os.environ.setdefault("TIERS_CONFIG", "config/tiers.yaml")
 
 from app.budget.approvals import Store                # noqa: E402
 from app.budget.config import load_config              # noqa: E402
+from app.budget.escalation import Escalator, RequestNotPending   # noqa: E402
 from app.budget.groups import GroupManager             # noqa: E402
 from app.core.systables import SystemTables            # noqa: E402
 
@@ -295,3 +296,124 @@ def test_decisions_are_validated_and_self_approval_is_forbidden(api):
     assert client.post(f"/api/approvals/{rid2}", json={"decision": "approved"}, headers=_as("steward@x")).status_code == 200
     assert client.post(f"/api/approvals/{rid2}", json={"decision": "denied"}, headers=_as("steward@x")).status_code == 409
     assert esc._g.adds == [("u@x", CFG.tiers[1].group)]
+
+
+# ---------------------------------------------------------------------------
+# Concurrent decisions: only the decision whose UPDATE changed the row takes effect
+# ---------------------------------------------------------------------------
+
+def _update_resp(n):
+    """A succeeded UPDATE as the Statement Execution API returns it: one num_affected_rows row."""
+    manifest = SimpleNamespace(schema=SimpleNamespace(columns=[SimpleNamespace(name="num_affected_rows")]))
+    return SimpleNamespace(statement_id="s-1", status=_status("SUCCEEDED"), manifest=manifest,
+                           result=SimpleNamespace(data_array=[[str(n)]], next_chunk_index=None))
+
+
+def test_store_decide_reports_whether_it_changed_the_row():
+    for n, expected in ((1, True), (0, False)):
+        sql = SimpleNamespace(execute_statement=lambda **k: _update_resp(n))
+        store = Store(CFG, warehouse_id="wh", client=SimpleNamespace(statement_execution=sql))
+        assert store.decide("rid", "steward@x", "denied", None) is expected
+    from app.core.statements import affected_rows
+    assert affected_rows(SimpleNamespace(result=None)) == 0        # missing count fails closed
+
+
+def test_store_decide_retries_once_after_a_delta_conflict():
+    from app.core.statements import StatementFailed
+    calls = []
+
+    def run(sql_api, wh, statement, params=None, **k):
+        calls.append(statement)
+        if len(calls) == 1:
+            raise StatementFailed("statement FAILED: [DELTA_CONCURRENT_APPEND.ROW_LEVEL_CHANGES] conflict")
+        return _update_resp(0)               # the other decision won
+
+    import app.budget.approvals as approvals_mod
+    store, _ = _store()
+    orig = approvals_mod.statements.run
+    approvals_mod.statements.run = run
+    try:
+        assert store.decide("rid", "steward@x", "approved", None) is False
+        assert len(calls) == 2
+        calls.clear()
+        approvals_mod.statements.run = lambda *a, **k: (_ for _ in ()).throw(StatementFailed("statement FAILED: other"))
+        with pytest.raises(StatementFailed):
+            store.decide("rid", "steward@x", "approved", None)      # other failures are not retried
+    finally:
+        approvals_mod.statements.run = orig
+
+
+def test_a_decision_that_lost_the_race_changes_nothing():
+    from test_escalation import FakeGroups, FakeNotifier, FakeStore, FakeSystables
+    store, groups, notifier = FakeStore(), FakeGroups(), FakeNotifier()
+    esc = Escalator(CFG, FakeSystables(), groups, store, notifier, app_url="http://app")
+    rid = store.create_request("u@x", CFG.tiers[0].name, CFG.tiers[1].name, 1.0)
+    store.decide = lambda *a: False          # steward A's deny landed between B's read and B's UPDATE
+    audits = len(store.audits)
+    with pytest.raises(RequestNotPending):
+        esc.apply_decision(rid, "steward@x", "approved")
+    assert groups.adds == [] and len(store.audits) == audits
+    assert not any(isinstance(e, tuple) and e[0] == "decision" for e in notifier.events)
+    assert "u@x" not in store.entitlements
+
+
+def test_api_returns_409_when_a_concurrent_decision_won(api):
+    client, esc = api
+    rid = client.post("/api/request-elevation", headers=_as("u@x")).json()["request_id"]
+    esc._store.decide = lambda *a: False
+    assert client.post(f"/api/approvals/{rid}", json={"decision": "approved"}, headers=_as("steward@x")).status_code == 409
+    assert esc._g.adds == []
+
+
+# ---------------------------------------------------------------------------
+# Results larger than one chunk are read in full
+# ---------------------------------------------------------------------------
+
+def test_rows_follow_every_result_chunk():
+    from app.core import statements
+    resp = SimpleNamespace(statement_id="s-1",
+                           result=SimpleNamespace(data_array=[["a"]], next_chunk_index=1))
+    chunks = {1: SimpleNamespace(data_array=[["b"]], next_chunk_index=2),
+              2: SimpleNamespace(data_array=[["c"]], next_chunk_index=None)}
+    sql = SimpleNamespace(get_statement_result_chunk_n=lambda sid, i: chunks[i])
+    assert statements.rows(resp, sql) == [["a"], ["b"], ["c"]]
+    with pytest.raises(statements.StatementFailed):
+        statements.rows(resp)                # never a silently truncated result
+
+
+# ---------------------------------------------------------------------------
+# Cached group IDs expire, so a recreated group is found again
+# ---------------------------------------------------------------------------
+
+def test_group_ids_are_looked_up_again_after_the_ttl(monkeypatch):
+    from app.budget import groups as groups_mod
+    now = [1000.0]
+    monkeypatch.setattr(groups_mod.time, "monotonic", lambda: now[0])
+    acct = FakeAccount()
+    g = GroupManager([], client=acct, id_ttl=300)
+    assert g.is_member("budget_stewards", "alice@corp.example")
+    old = acct.groups_.pop("g-stew")                          # deleted and recreated with a new ID
+    acct.groups_["g-new"] = SimpleNamespace(id="g-new", display_name="budget_stewards", members=old.members)
+    now[0] += 301
+    assert g.is_member("budget_stewards", "alice@corp.example")
+    assert g._group_ids["budget_stewards"][1] == "g-new"
+
+
+# ---------------------------------------------------------------------------
+# Example price map: list prices, specific versions before families
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("model, rate", [
+    ("databricks-claude-opus-4-5", (5.0, 25.0)),
+    ("databricks-claude-opus-4-1", (15.0, 75.0)),
+    ("databricks-claude-opus-4.1", (15.0, 75.0)),
+    ("databricks-claude-opus-5-5", (4.0, 20.0)),
+    ("databricks-claude-sonnet-4-6", (3.0, 15.0)),
+    ("databricks-claude-sonnet-5", (2.0, 10.0)),
+    ("databricks-claude-haiku-4-5", (1.0, 5.0)),
+    ("some-unknown-model", (15.0, 75.0)),          # default overstates
+])
+def test_example_price_map_picks_the_specific_version(model, rate):
+    from app.core.systables import _price_for
+    pm = load_config("config/tiers.example.yaml").spend.price_map
+    assert (_price_for(model, pm)["input"], _price_for(model, pm)["output"]) == rate
