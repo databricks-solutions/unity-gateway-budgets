@@ -105,17 +105,29 @@ user reach the next capped ceiling.
 
 ## Two views (one app, role-aware)
 
-The app decides the view on the client side from `/api/me` (`is_steward` is true for members
-of the stewards group). Both are served from `app/static/index.html`:
+The app decides the view on the client side from `/api/home` (`me.is_steward` is true for
+members of the stewards group). Both are served from `app/static/index.html`, a single file with
+no build step that follows the system light or dark theme:
 
-- User view: spend vs ceiling (KPI tiles and a progress bar), usage by model, a notification
-  inbox, a Request more budget button, and the user's request history.
+- User view: month-to-date spend against the limit (a large figure and a meter with a labelled
+  status: within limit, near limit at 80%, limit reached), tier and usage tiles, usage by model
+  with each model's share of spend, a notification inbox, a Request more budget button, and the
+  user's request history.
 - Approver view (stewards only): the pending-request queue with each requester's month-to-date
   spend and top models, plus Approve and Deny (with an optional reason). Approvers also keep
   their own user view.
 
-JSON APIs: `/api/me`, `/api/usage`, `/api/notifications` (plus `/read`), `/api/requests`,
-`/api/request-elevation`, `/api/approvals`, `/api/approvals/{id}`, `/api/events/budget-hit`.
+JSON APIs: `/api/home`, `/api/me`, `/api/usage`, `/api/notifications` (plus `/read`),
+`/api/requests`, `/api/request-elevation`, `/api/approvals`, `/api/approvals/{id}`,
+`/api/events/budget-hit`.
+
+Page load is one call. `/api/home` runs its reads (group checks, the kit tables) in parallel and
+includes usage only when it is already cached; otherwise the page fetches `/api/usage` after
+rendering everything else, because the usage system table is the slowest read. Usage results are
+cached for 2 minutes per user (the table trails real time by 20 minutes or more, so nothing is
+lost), the approver queue reads all requesters' usage in one statement, and the app looks up its
+account credentials and group IDs at start-up rather than on the first visit. The page refreshes
+every 60 seconds while it is visible.
 Identity on every call is the verified `X-Forwarded-Email` (a user's email, or a service
 principal's application ID); request bodies never name a principal. A steward can't approve or
 deny their own request, and the approver view shows no buttons for it. If two stewards decide

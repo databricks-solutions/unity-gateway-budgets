@@ -73,6 +73,20 @@ class FakeStore:
     def audit(self, *a, **k):
         self.audits.append((a, k))
 
+    def _approvals(self, pred):
+        from app.budget.approvals import Approval
+        return [Approval(rid, r["principal"], r["from_tier"], r["to_tier"], r["status"], None, None)
+                for rid, r in self.requests.items() if pred(r)]
+
+    def list_pending(self):
+        return self._approvals(lambda r: r["status"] == "pending")
+
+    def list_for(self, principal, limit=20):
+        return self._approvals(lambda r: r["principal"] == principal)[:limit]
+
+    def list_notifications(self, principal, limit=30):
+        return []
+
 
 class FakeNotifier:
     def __init__(self): self.events = []

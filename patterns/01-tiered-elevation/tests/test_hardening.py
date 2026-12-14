@@ -71,13 +71,13 @@ def test_store_sends_nulls_and_rejects_unknown_decisions():
 
 
 def test_systables_parameterizes_principal_and_services():
-    sql = RecordingSql(rows=[["databricks-claude-opus", "2", "1000000", "100000"]])
+    sql = RecordingSql(rows=[[NASTY, "databricks-claude-opus", "2", "1000000", "100000"]])
     st = SystemTables(warehouse_id="wh", client=SimpleNamespace(statement_execution=sql))
     out = st.usage_breakdown(NASTY, ["c.s.svc'", "c.s.other"], "month_to_date",
                              {"*opus*": {"input": 5.0, "output": 25.0}})
     statement, params = sql.calls[0]
     assert NASTY not in statement and "svc'" not in statement
-    assert ":svc0, :svc1" in statement and params == {"principal": NASTY, "svc0": "c.s.svc'", "svc1": "c.s.other"}
+    assert ":svc0, :svc1" in statement and params == {"p0": NASTY, "svc0": "c.s.svc'", "svc1": "c.s.other"}
     assert out["total_usd"] == pytest.approx(5.0 + 2.5) and out["calls"] == 2
 
 
@@ -417,3 +417,68 @@ def test_example_price_map_picks_the_specific_version(model, rate):
     from app.core.systables import _price_for
     pm = load_config("config/tiers.example.yaml").spend.price_map
     assert (_price_for(model, pm)["input"], _price_for(model, pm)["output"]) == rate
+
+
+# ---------------------------------------------------------------------------
+# Page-load performance: one call, batched usage, usage cache
+# ---------------------------------------------------------------------------
+
+def test_home_returns_everything_the_page_needs_in_one_call(api):
+    client, esc = api
+    client.post("/api/request-elevation", headers=_as("u@x"))
+    body = client.get("/api/home", headers=_as("u@x")).json()
+    assert set(body) == {"me", "usage", "notifications", "requests", "pending_approvals"}
+    assert body["me"]["email"] == "u@x" and body["me"]["has_open_request"] is True
+    assert body["usage"] is None                             # the fake has no cache: the page fetches /api/usage
+    assert [r["status"] for r in body["requests"]] == ["pending"]
+    assert body["pending_approvals"] is None                 # not a steward: no approvals count
+    assert client.get("/api/home", headers=_as("steward@x")).json()["pending_approvals"] == 1
+    assert client.get("/api/home").status_code == 401
+
+
+def test_approvals_read_all_requesters_usage_in_one_statement():
+    sql = RecordingSql(rows=[["a@x", "databricks-claude-opus", "1", "1000000", "0"],
+                             ["b@x", "databricks-claude-opus", "2", "2000000", "0"]])
+    st = SystemTables(warehouse_id="wh", client=SimpleNamespace(statement_execution=sql))
+    out = st.usage_breakdowns(["b@x", "a@x", "c@x"], ["c.s.svc"], "month_to_date",
+                              {"*opus*": {"input": 5.0, "output": 25.0}})
+    assert len(sql.calls) == 1
+    assert out["a@x"]["total_usd"] == pytest.approx(5.0) and out["b@x"]["calls"] == 2
+    assert out["c@x"] == {"total_usd": 0, "total_in": 0, "total_out": 0, "calls": 0, "models": []}
+
+
+def test_usage_is_cached_only_when_a_ttl_is_set():
+    rows = [["u@x", "databricks-claude-opus", "1", "1000000", "0"]]
+    pm = {"*opus*": {"input": 5.0, "output": 25.0}}
+    cached = RecordingSql(rows=rows)
+    st = SystemTables(warehouse_id="wh", client=SimpleNamespace(statement_execution=cached), cache_ttl=60)
+    st.usage_breakdown("u@x", ["c.s.svc"], "month_to_date", pm)
+    st.usage_breakdown("u@x", ["c.s.svc"], "month_to_date", pm)
+    assert len(cached.calls) == 1
+    uncached = RecordingSql(rows=rows)               # the default (reconcile job, tests): no cache
+    st = SystemTables(warehouse_id="wh", client=SimpleNamespace(statement_execution=uncached))
+    st.usage_breakdown("u@x", ["c.s.svc"], "month_to_date", pm)
+    st.usage_breakdown("u@x", ["c.s.svc"], "month_to_date", pm)
+    assert len(uncached.calls) == 2
+
+
+def test_home_includes_usage_once_it_is_cached():
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from app import serve
+    from app.budget.escalation import Escalator
+    from test_escalation import FakeGroups, FakeNotifier, FakeStore
+
+    sql = RecordingSql(rows=[["u@x", "databricks-claude-opus", "1", "1000000", "0"]])
+    st = SystemTables(warehouse_id="wh", client=SimpleNamespace(statement_execution=sql), cache_ttl=60)
+    esc = Escalator(CFG, st, FakeGroups(), FakeStore(), FakeNotifier(), app_url="http://app")
+    serve.app.state.cfg, serve.app.state.groups, serve.app.state.escalator = CFG, FakeGroups(), esc
+    serve.app.state.store, serve.app.state.dev_principal = esc._store, None
+    client = TestClient(serve.app)
+    assert client.get("/api/home", headers=_as("u@x")).json()["usage"] is None   # cold: not queried here
+    assert len(sql.calls) == 0
+    assert client.get("/api/usage", headers=_as("u@x")).status_code == 200      # the page's follow-up call
+    body = client.get("/api/home", headers=_as("u@x")).json()
+    assert body["usage"]["total_usd"] > 0 and body["usage"]["ceiling_usd"] == CFG.tiers[0].threshold_usd
+    assert len(sql.calls) == 1                                                   # served from the cache

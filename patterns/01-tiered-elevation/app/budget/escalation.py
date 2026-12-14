@@ -76,6 +76,23 @@ class Escalator:
         return self._st.usage_breakdown(principal, services, self._cfg.spend.window,
                                         self._cfg.spend.price_map)
 
+    def cached_usage_for(self, principal: str) -> dict | None:
+        """`usage_for` from the cache only; None when it would need a query."""
+        peek = getattr(self._st, "cached_breakdown", None)
+        if peek is None:
+            return None
+        return peek(principal, sorted({t.service for t in self._cfg.tiers}), self._cfg.spend.window)
+
+    def usage_for_many(self, principals: list[str]) -> dict[str, dict]:
+        """`usage_for` for several principals in one read (the approver view)."""
+        if not principals:
+            return {}
+        services = sorted({t.service for t in self._cfg.tiers})
+        many = getattr(self._st, "usage_breakdowns", None)
+        if many is None:                                   # a systables stand-in without the batch read
+            return {p: self.usage_for(p) for p in principals}
+        return many(list(principals), services, self._cfg.spend.window, self._cfg.spend.price_map)
+
     # --- step 1: a budget block was hit ---------------------------------
     def record_budget_hit(self, principal: str, tier_name: str | None = None) -> dict:
         """Record that the user hit their ceiling and notify them (no elevation)."""
