@@ -73,8 +73,8 @@ patterns/
 ## Tests
 
 ```bash
-python -m venv .venv && .venv/bin/pip install databricks-sdk pyyaml pytest
-(cd patterns/01-tiered-elevation && TIERS_CONFIG=config/tiers.example.yaml ../../.venv/bin/python tests/test_escalation.py)
+python -m venv .venv && .venv/bin/pip install databricks-sdk pyyaml pytest fastapi httpx
+(cd patterns/01-tiered-elevation && TIERS_CONFIG=config/tiers.example.yaml ../../.venv/bin/python -m pytest -q tests)
 (cd patterns/02-project-services/checks && ../../../.venv/bin/python -m pytest -q)
 (cd patterns/02-project-services/terraform/examples/projects && terraform init -backend=false && terraform validate)
 (cd patterns/02-project-services/terraform/modules/project-budget && terraform init -backend=false && terraform test)

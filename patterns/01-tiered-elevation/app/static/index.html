@@ -200,8 +200,8 @@ async function loadNotifs(){
 async function loadRequests(){
   const rs = await api("/api/requests");
   $("reqRows").innerHTML = rs.length ? rs.map(a =>
-    `<tr><td>${esc(a.from_tier)} → ${esc(a.to_tier)}</td><td>${esc(a.from_tier)} → ${esc(a.to_tier)}</td>
-     <td><span class="st ${a.status}">${a.status}</span></td><td class="muted small">${esc(a.approver||"-")}</td></tr>`).join("")
+    `<tr><td class="small">${esc(a.requested_at||"-")}</td><td>${esc(a.from_tier)} → ${esc(a.to_tier)}</td>
+     <td><span class="st ${esc(a.status)}">${esc(a.status)}</span></td><td class="muted small">${esc(a.approver||"-")}</td></tr>`).join("")
     : '<tr><td colspan="4" class="empty">No requests yet.</td></tr>';
 }
 
@@ -212,17 +212,21 @@ async function loadApprovals(){
   if(!items.length){ $("approvals").innerHTML='<div class="empty">No pending requests. 🎉</div>'; return; }
   $("approvals").innerHTML = items.map(a=>{
     const models = (a.models||[]).slice(0,3).map(m=>`${esc(m.model)} (${fmt$(m.usd)})`).join(", ");
+    const own = ME && String(a.principal).toLowerCase() === String(ME.email).toLowerCase();
     return `<div class="card" style="margin:0 0 12px;background:#fbfcfd">
       <div class="row" style="justify-content:space-between">
         <div><b>${esc(a.principal)}</b><div class="small muted">wants ${esc(a.from_tier)} → ${esc(a.to_tier)} · MTD ${fmt$(a.spend_usd)}</div>
           <div class="small muted">${models||"no usage detail"}</div></div>
-        <div class="row">
-          <input class="reason" id="rsn-${a.request_id}" placeholder="reason (optional)">
-          <button class="btn approve" onclick="decide('${a.request_id}','approved')">Approve</button>
-          <button class="btn deny" onclick="decide('${a.request_id}','denied')">Deny</button>
+        <div class="row">${own ? '<span class="small muted">Your request: another approver decides it.</span>' : `
+          <input class="reason" data-reason-for="${esc(a.request_id)}" placeholder="reason (optional)">
+          <button class="btn approve" data-rid="${esc(a.request_id)}" data-decision="approved">Approve</button>
+          <button class="btn deny" data-rid="${esc(a.request_id)}" data-decision="denied">Deny</button>`}
         </div>
       </div></div>`;
   }).join("");
+  // Values travel in data-* attributes and are read back as plain strings, never as code.
+  $("approvals").querySelectorAll("button[data-rid]").forEach(b =>
+    b.addEventListener("click", () => decide(b.dataset.rid, b.dataset.decision)));
 }
 
 async function requestElevation(){
@@ -232,13 +236,19 @@ async function requestElevation(){
 }
 
 async function decide(id, decision){
-  const reason = ($("rsn-"+id)||{}).value || null;
-  await api("/api/approvals/"+id, {method:"POST", headers:{"Content-Type":"application/json"},
-                                   body: JSON.stringify({decision, reason})});
+  const input = [...document.querySelectorAll("input[data-reason-for]")].find(i => i.dataset.reasonFor === id);
+  const reason = (input && input.value) || null;
+  const r = await fetch("/api/approvals/"+encodeURIComponent(id), {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify({decision, reason})});
+  if(!r.ok){
+    let msg = r.status;
+    try{ msg = (await r.json()).detail || msg; }catch(e){}
+    alert("Couldn't record the decision: " + msg);
+  }
   await loadApprovals();
 }
 
-function esc(s){ return String(s??"").replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function esc(s){ return String(s??"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
 async function loadAll(){
   try{ await loadMe(); }catch(e){ document.body.innerHTML="<main><div class='card'>Not signed in. Open this app from Databricks.</div></main>"; return; }

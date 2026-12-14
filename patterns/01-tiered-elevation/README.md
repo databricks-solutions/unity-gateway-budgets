@@ -116,7 +116,14 @@ of the stewards group). Both are served from `app/static/index.html`:
 
 JSON APIs: `/api/me`, `/api/usage`, `/api/notifications` (plus `/read`), `/api/requests`,
 `/api/request-elevation`, `/api/approvals`, `/api/approvals/{id}`, `/api/events/budget-hit`.
-Identity on every call is the verified `X-Forwarded-Email`.
+Identity on every call is the verified `X-Forwarded-Email` (a user's email, or a service
+principal's application ID); request bodies never name a principal. A steward can't approve or
+deny their own request, and the approver view shows no buttons for it. If two stewards decide
+the same request at once, only the first decision takes effect; the second gets a 409.
+
+Stewards are the **direct** members of the stewards group. Members of a nested group (for
+example an IdP-synced group added inside it) are not recognised, so add people or service
+principals to the stewards group itself. This fails closed: a nested member simply can't approve.
 
 ## Example deployment values
 
@@ -152,17 +159,19 @@ deployment-specific. Set them in `app.yaml` and `config/tiers.yaml`; do not comm
 | `app/budget/groups.py` | account-SCIM membership add plus steward and tier `is_member` checks |
 | `app/budget/approvals.py` | Delta store: approvals, tier_audit, user_tier, notifications inbox |
 | `app/budget/notify.py` | `Notifier`: in-app inbox (always) plus Slack (optional, degrades to logging) |
-| `app/budget/verifier.py` | per-tier spend read (reconcile backstop) |
+| `app/budget/verifier.py` | spend estimate for the reconcile backstop |
 | `app/core/account.py` | builds the account-scoped `AccountClient` from scope credentials |
-| `app/core/systables.py` | system-table spend reader, per-model usage breakdown and cost |
+| `app/core/systables.py` | `system.ai_gateway.usage` reader: per-model usage and estimated cost |
 | `app/core/auth.py` | verified caller identity (Databricks Apps `X-Forwarded-Email`) |
-| `jobs/reconcile_tiers.py` | scheduled backstop (notify over-budget users, clear stale state) |
+| `jobs/reconcile_tiers.py` | scheduled backstop (notify over-budget users once, clear stale state) |
 | `config/tiers.yaml` | the single configuration surface (see `tiers.example.yaml`) |
 | `demo/elevating_client.py` | client that reports a 403 block to the app (no auto-elevate) |
+| `demo/breach_tier.py` | spends just past the caller's ceiling, to set up the demo |
 | `demo/README.md` | end-to-end demo runbook |
-| `sql/01_endpoint_and_budget.sql` | endpoint, budget, and override setup notes (account admin) |
-| `sql/02_approvals_audit.sql` | Delta table DDL |
-| `tests/test_escalation.py` | offline logic tests |
+| `sql/01_model_services_and_budget.sql` | model service, budget and override setup notes (account admin) |
+| `sql/02_kit_tables.sql` | Delta table DDL |
+| `sql/03_usage_by_model.sql` | the query behind the usage-by-model view |
+| `tests/` | offline tests: escalation flow, parameterized SQL, group checks, API, reconcile |
 
 ## Prerequisites
 
@@ -246,7 +255,8 @@ Then follow the end-to-end walkthrough in [demo/README.md](demo/README.md).
 
 ```bash
 cd patterns/01-tiered-elevation
-TIERS_CONFIG=config/tiers.example.yaml python tests/test_escalation.py
+pip install -r requirements.txt pytest httpx
+TIERS_CONFIG=config/tiers.example.yaml python -m pytest -q tests
 ```
 
 ## Configuration (`config/tiers.yaml`)
@@ -256,7 +266,7 @@ catalog: main
 schema:  budget_override
 spend:
   source: usage_tokens
-  price_map: { "*opus*": { input: 8.20, output: 41.00 } }   # about $0.104/DBU, in-geo Opus
+  price_map: { "*opus*": { input: 5.00, output: 25.00 } }   # list price, USD per 1M tokens (see the example config)
 stewards_group: budget_stewards
 tiers:
   - { name: tier-1, group: "",           service: ...common_tier_model_service, threshold_usd: 1, escalation: approval, notify: steward }
@@ -277,9 +287,11 @@ detection matches the native block.
 - `external_model_spend` covers external (BYOK) providers only. Databricks-hosted pay-per-token
   foundation models are not in it, so there is no per-user USD system table for those. The only
   per-user signal is token counts in `system.ai_gateway.usage`, multiplied by a price map.
-- Price-map calibration matters. PPT pricing is in DBU per 1M tokens, times your DBU rate.
-  Measured here at roughly $0.104/DBU (a $6 block corresponded to about 57.6 DBU of Opus).
-  This feeds only the reconcile backstop; the 403 trigger needs no spend math.
+- Budgets count spend at list price, so the price map uses list prices: the DBU per 1M tokens
+  from the [pricing page](https://www.databricks.com/product/pricing/proprietary-foundation-model-serving)
+  times your list price per DBU ($0.07 in the base region; look up your SKU in
+  `system.billing.list_prices`), plus 10% for regional (in-geo) processing on most models.
+  This feeds only the reconcile backstop and the usage view; the 403 trigger needs no spend math.
 - Tier groups are account groups, so membership is managed through the account SCIM API with a
   dedicated account service principal. Workspace SCIM is refused for account groups.
 - On Databricks Apps, bind the port to `$DATABRICKS_APP_PORT` (substituted at runtime), not a
@@ -295,7 +307,7 @@ detection matches the native block.
 
 - Run the demo: see `demo/README.md`.
 - Approve or deny: open the app root (SSO), pending requests, review, Approve or Deny (stewards
-  only).
+  only, and never their own request).
 - Audit trail: `SELECT * FROM main.budget_override.tier_audit ORDER BY changed_at DESC`.
 - Change thresholds: update the budget's default and override amounts and the `threshold_usd`
   values in `config/tiers.yaml`, then redeploy.

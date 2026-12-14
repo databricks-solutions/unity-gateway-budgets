@@ -10,6 +10,7 @@ Every elevation is APPROVAL-GATED and USER-INITIATED:
      create an approval request (current tier → next), notify the approver.
   3. A steward approves/denies in the app → `apply_decision`: on approve, ADD the user
      to the next override group (raising their ceiling); notify the user either way.
+     A steward can't decide their own request.
 
 A user's current tier is derived from their override-group membership (the source of
 truth for their ceiling). A base endpoint keeps them working while a request is pending.
@@ -26,6 +27,18 @@ from app.budget.groups import GroupManager
 from app.budget.notify import Notifier
 
 log = logging.getLogger("budget.escalation")
+
+
+class RequestNotFound(LookupError):
+    """No elevation request with that ID."""
+
+
+class RequestNotPending(ValueError):
+    """The request was already approved or denied."""
+
+
+class SelfApproval(PermissionError):
+    """A steward tried to decide their own request."""
 
 
 @dataclass
@@ -98,10 +111,21 @@ class Escalator:
     # --- step 3: steward decides ----------------------------------------
     def apply_decision(self, request_id: str, approver: str, decision: str,
                        reason: str | None = None) -> EscalationResult:
+        if decision not in ("approved", "denied"):
+            raise ValueError("decision must be 'approved' or 'denied'")
         appr = self._store.get(request_id)
-        if appr is None or appr.status != "pending":
-            raise ValueError("request not found or already decided")
-        self._store.decide(request_id, approver, decision, reason)
+        if appr is None:
+            raise RequestNotFound(request_id)
+        if appr.status != "pending":
+            raise RequestNotPending(f"request already {appr.status}")
+        if approver.strip().lower() == appr.principal.strip().lower():
+            raise SelfApproval("stewards can't decide their own requests")
+        to = self._cfg.tier_by_name(appr.to_tier)
+        if decision == "approved" and (to is None or not to.group):
+            raise ValueError(f"target tier {appr.to_tier!r} has no override group in the config")
+        if not self._store.decide(request_id, approver, decision, reason):
+            # Someone else decided it between the read above and the UPDATE: change nothing.
+            raise RequestNotPending("request was decided by someone else just now")
 
         if decision != "approved":
             self._n.decision(appr.principal, appr.from_tier, appr.to_tier, "denied",
@@ -109,7 +133,6 @@ class Escalator:
             return EscalationResult(appr.principal, "denied", appr.from_tier, appr.to_tier, 0.0,
                                     request_id=request_id, detail="declined; ceiling unchanged")
 
-        to = self._cfg.tier_by_name(appr.to_tier)
         frm = self._cfg.tier_by_name(appr.from_tier)
         spend = frm.threshold_usd if frm else 0.0
         self._g.add(appr.principal, to.group)            # raise ceiling via override group
