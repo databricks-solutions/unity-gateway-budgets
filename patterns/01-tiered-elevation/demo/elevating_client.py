@@ -8,7 +8,10 @@ usage and a link to request elevation - then falls back to the base model so wor
 continues. Elevation itself is done by the user in the app, then approved by a steward
 (no auto-elevation here).
 
-Env: DATABRICKS_HOST, APP_URL, DATABRICKS_TOKEN, PRINCIPAL
+The app takes the caller's identity from the token (Databricks Apps `X-Forwarded-Email`),
+so the report needs no principal in its body.
+
+Env: DATABRICKS_HOST, APP_URL, DATABRICKS_TOKEN
      COMMON_SERVICE, BASE_SERVICE (optional: model service FQNs; defaults below)
 Usage: python demo/elevating_client.py ["prompt"]
 """
@@ -23,7 +26,6 @@ import urllib.request
 WS = os.environ["DATABRICKS_HOST"].rstrip("/")
 APP = os.environ["APP_URL"].rstrip("/")
 TOKEN = os.environ["DATABRICKS_TOKEN"]
-PRINCIPAL = os.environ["PRINCIPAL"]
 
 COMMON_SVC = os.environ.get("COMMON_SERVICE", "main.shared.common_tier_model_service")
 BASE_SVC = os.environ.get("BASE_SERVICE", "main.shared.base_model_service")
@@ -63,10 +65,10 @@ def run(prompt):
         return
     if code == 403 and "budget" in json.dumps(resp).lower():
         print("✗ BLOCKED - budget ceiling reached. Reporting to the app…")
-        _, ev = _post(f"{APP}/api/events/budget-hit", {"principal": PRINCIPAL})
+        _, ev = _post(f"{APP}/api/events/budget-hit", {})
         if isinstance(ev, dict) and ev.get("usage"):
             u = ev["usage"]
-            print(f"  notified {PRINCIPAL}: MTD ~${u.get('total_usd',0):.2f} at the "
+            print(f"  notified: MTD ~${u.get('total_usd',0):.2f} at the "
                   f"${ev.get('ceiling_usd',0):.0f} ceiling across {u.get('calls',0)} calls.")
         print(f"  → Open {APP}/ to request more budget (an approver will review it).")
         print("  ↩ falling back to the base model so work continues…")
@@ -78,5 +80,4 @@ def run(prompt):
 
 if __name__ == "__main__":
     ask = sys.argv[1] if len(sys.argv) > 1 else "In one sentence, what is Unity Catalog?"
-    print(f"principal={PRINCIPAL}\n")
     run(ask)

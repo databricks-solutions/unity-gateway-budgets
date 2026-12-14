@@ -20,8 +20,8 @@ PROFILE = os.environ.get("DATABRICKS_CONFIG_PROFILE", "DEFAULT")
 MAX_CALLS = 80
 MAX_TOKENS = 2048
 
-# price map (config/tiers.yaml) for a live estimate
-PRICE = {"input": 8.20, "output": 41.00}
+# Opus 4.5-5 list price from the price map (config/tiers.example.yaml) for a live estimate
+PRICE = {"input": 5.00, "output": 25.00}
 
 PROMPTS = [
     "Write a thorough 1000-word technical explanation of the Databricks Lakehouse architecture.",

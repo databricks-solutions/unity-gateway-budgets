@@ -8,18 +8,31 @@ catalog: <catalog>              # UC catalog for the kit's Delta tables (needs m
 schema:  <schema>               # UC schema for approvals + tier_audit + user_tier
 
 spend:
-  # usage_tokens = per-user token counts (system.ai_gateway.usage) x price_map. REQUIRED for
-  #   Databricks-hosted PPT foundation models - they have NO per-user USD system table.
-  # external_model_spend = per-user USD, but ONLY for EXTERNAL (BYOK) providers.
+  # Per-user token counts (system.ai_gateway.usage) x price_map. Databricks-hosted
+  # pay-per-token models have no per-user USD system table, so this is the only source.
   source: usage_tokens
   window: month_to_date         # month_to_date | rolling_30d
-  price_map:                    # USD per 1M tokens (DBU/1M x your $/DBU); used by the reconcile backstop
-    default:    { input: 8.20, output: 41.00 }
-    "*opus*":   { input: 8.20, output: 41.00 }
-    "*sonnet*": { input: 3.27, output: 16.34 }
-    "*haiku*":  { input: 1.63, output: 8.17 }
+  # USD per 1M tokens at LIST price, which is what budgets count. Built from the DBU rates on
+  # https://www.databricks.com/product/pricing/proprietary-foundation-model-serving
+  # times $0.07/DBU (the base-region rate, e.g. AWS us-east-1), as of Dec 2026. Adjust for:
+  #   - your cloud and region: look up your SKU's price in system.billing.list_prices
+  #   - regional (in-geo) processing: +10% on most models
+  # First match wins, so specific patterns come before family patterns. `default` prices
+  # unmatched models at the highest rate, so an unknown model overstates rather than
+  # understates spend. Used by the reconcile backstop and the usage view only.
+  price_map:
+    default:        { input: 15.00, output: 75.00 }
+    "*fable-5?2*":  { input: 8.00, output: 40.00 }
+    "*fable*":      { input: 10.00, output: 50.00 }
+    "*opus-5?5*":   { input: 4.00, output: 20.00 }
+    "*opus-4?1*":   { input: 15.00, output: 75.00 }
+    "*opus-4":      { input: 15.00, output: 75.00 }
+    "*opus*":       { input: 5.00, output: 25.00 }
+    "*sonnet-5*":   { input: 2.00, output: 10.00 }
+    "*sonnet*":     { input: 3.00, output: 15.00 }
+    "*haiku-5?5*":  { input: 0.50, output: 2.50 }
+    "*haiku*":      { input: 1.00, output: 5.00 }
 
-budget_tag_key: budget_tier     # unused (single budget); retained for schema compatibility
 stewards_group: <stewards-group>  # account group whose members may approve elevation requests
 
 # All tiers share the ONE endpoint. `group` is the budget OVERRIDE group added to raise
@@ -29,21 +42,18 @@ tiers:
   - name: tier-1
     group: ""                                 # default per-user threshold; everyone starts here
     service: <catalog>.<schema>.<common-model-service>
-    budget_tag: "1"
     threshold_usd: 1
     escalation: approval                      # user requests, steward approves -> add to the tier-2 override group
     notify: steward
   - name: tier-2
     group: <tier-2-override-group>
     service: <catalog>.<schema>.<common-model-service>
-    budget_tag: "2"
     threshold_usd: 2
     escalation: approval                      # user requests, steward approves -> add to the tier-3 override group
     notify: steward
   - name: tier-3
     group: <tier-3-override-group>
     service: <catalog>.<schema>.<common-model-service>
-    budget_tag: "3"
     threshold_usd: 4
     escalation: none                          # top tier; stays until the budget resets
     notify: steward

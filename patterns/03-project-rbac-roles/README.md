@@ -25,8 +25,6 @@ Unity Gateway treats the assumed role as the caller:
 - The same person can have several separate allowances: their own, Project A's, and Project B's.
   Which one applies depends only on the role they assume.
 
-<!-- DIAGRAM: user -> assume role (project group) -> Unity Gateway model service -> budget override for the project group -->
-
 ## How it works
 
 | Piece | What it is |
