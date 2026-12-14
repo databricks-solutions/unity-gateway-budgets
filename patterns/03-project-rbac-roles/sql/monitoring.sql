@@ -146,6 +146,8 @@ ORDER BY event_time;
 --    Each gateway call writes an audit event (service_name 'ai-gateway', action 'queryModel')
 --    whose request_id equals system.ai_gateway.usage.request_id. The audit event holds the person
 --    or service principal (run_by); the usage row holds the tokens. Join them on request_id.
+--    - Observed behaviour, not yet in the public audit log reference: the queryModel event (its
+--      name, fields or the shared request_id) may change. Watch for '<no audit match>' rows.
 --    - Audit trails real time by ~15 minutes to over an hour and can arrive out of order; usage
 --      by ~20 minutes to a few hours. Recent rows without an audit event yet show as
 --      '<audit pending>'; older ones as '<no audit match>' (worth investigating).
@@ -172,6 +174,7 @@ a AS (
     AND action_name = 'queryModel'
     AND event_date >= date_sub(to_date(:start_ts), 1)                 -- partition pruning
     AND event_time >= CAST(:start_ts AS TIMESTAMP) - INTERVAL 1 DAY
+    AND request_id IN (SELECT request_id FROM u)                     -- only this role's calls
   QUALIFY ROW_NUMBER() OVER (PARTITION BY request_id ORDER BY event_time) = 1
 )
 SELECT

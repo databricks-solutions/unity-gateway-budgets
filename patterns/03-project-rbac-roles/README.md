@@ -72,7 +72,7 @@ Unity Gateway treats the assumed role as the caller:
 |---|---|
 | Project spend | `system.ai_gateway.usage`: `requester = '<project group>'` and `requester_type = 'USER_GROUP'` |
 | Who spent it | `system.access.audit`: events with `service_name = 'ai-gateway'` and `action_name = 'queryModel'`. `identity_metadata.run_by` is the actual person, `identity_metadata.run_as` the role |
-| Live view of calls | The unified trace table (`<catalog>.<schema>.unity_gateway_otel_spans`): `attributes:['enduser.id']` is the role, `attributes:['databricks.request_id']` the request |
+| Live view of calls | The unified trace table (`<catalog>.<schema>.unity_gateway_otel_spans`): `attributes:['enduser.id']` is the role, `attributes:['databricks.request_id']` the request. Beta: an account admin turns on the **Enhanced Unity Gateway** preview, a metastore admin picks the catalog and schema under **Configure tracing**, and only the table owner can read it until access is granted ([docs](https://docs.databricks.com/aws/en/ai-gateway/unified-trace-table)) |
 | Live budget status | Account console, Budgets, the budget, **Per user spend** tab. The project group shows up as a "user" |
 
 The usage table and the trace table record **only the role**. The person is on the audit log's
@@ -82,6 +82,12 @@ Join usage to audit on `request_id` for an exact per-person breakdown of a proje
 service principals that assume the role (`run_by` is then the service principal's application ID).
 Traces arrive in near real time; the audit log from about 15 minutes to over an hour later, and not
 always in order; usage from about 20 minutes to a few hours later.
+
+> **Observed, not yet documented.** The `ai-gateway` / `queryModel` audit event isn't in the public
+> [audit log reference](https://docs.databricks.com/aws/en/admin/account-settings/audit-logs) yet
+> (only Insights and routing actions are listed under `ai-gateway`). Its name, fields or the shared
+> `request_id` may change, so check query 7 still matches your usage rows before relying on it for
+> chargeback. Rows labelled `<no audit match>` are the signal that something changed.
 
 ## Rules and caveats
 
