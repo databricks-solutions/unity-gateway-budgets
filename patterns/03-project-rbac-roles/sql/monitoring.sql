@@ -1,8 +1,9 @@
 -- Project-based budgets with RBAC roles: system-table queries.
 --
 -- Under an assumed role the gateway records the ROLE (account group) as the requester and the
--- budget applies the role's override. The human behind a role call is only in the audit log
--- (identity_metadata.run_by). Run these in the SQL editor; the :named parameters become widgets.
+-- budget applies the role's override. The human behind a role call is in the audit log
+-- (identity_metadata.run_by on ai-gateway queryModel events), joinable on request_id (query 7).
+-- Run these in the SQL editor; the :named parameters become widgets.
 --
 --   :project_group   account group backing the project role, e.g. 'project_alpha'
 --   :service_name    model service FQN, e.g. 'my_catalog.shared.project_model_service'
@@ -14,8 +15,9 @@
 
 -- 1. Project spend, month to date, per role (estimated USD from tokens x price map).
 --    Databricks-hosted pay-per-token models have no per-user USD table, so spend is derived from
---    tokens. Set the prices (USD per 1M tokens) to your models' list prices; pattern 1's
---    config/tiers.example.yaml uses the same map.
+--    tokens. List prices, USD per 1M tokens at $0.07/DBU (base region, global processing; other
+--    regions and clouds differ, see system.billing.list_prices, and in-geo processing adds 10% on
+--    most models). Keep in sync with query 7 and pattern 1's config/tiers.example.yaml.
 SELECT
   requester                                          AS project_role,
   destination_model,
@@ -24,15 +26,29 @@ SELECT
   SUM(output_tokens)                                 AS out_tok,
   ROUND(
     SUM(input_tokens) / 1e6 *
-      CASE WHEN destination_model ILIKE '%opus%'   THEN 8.20
-           WHEN destination_model ILIKE '%sonnet%' THEN 3.27
-           WHEN destination_model ILIKE '%haiku%'  THEN 1.63
-           ELSE 8.20 END
+      CASE WHEN destination_model ILIKE '%fable-5_2%'  THEN 8.00
+           WHEN destination_model ILIKE '%fable%'      THEN 10.00
+           WHEN destination_model ILIKE '%opus-5_5%'   THEN 4.00
+           WHEN destination_model ILIKE '%opus-4_1%'   THEN 15.00
+           WHEN destination_model ILIKE '%opus-4'      THEN 15.00
+           WHEN destination_model ILIKE '%opus%'       THEN 5.00
+           WHEN destination_model ILIKE '%sonnet-5%'   THEN 2.00
+           WHEN destination_model ILIKE '%sonnet%'     THEN 3.00
+           WHEN destination_model ILIKE '%haiku-5_5%'  THEN 0.50
+           WHEN destination_model ILIKE '%haiku%'      THEN 1.00
+           ELSE 15.00 END
     + SUM(output_tokens) / 1e6 *
-      CASE WHEN destination_model ILIKE '%opus%'   THEN 41.00
-           WHEN destination_model ILIKE '%sonnet%' THEN 16.34
-           WHEN destination_model ILIKE '%haiku%'  THEN 8.17
-           ELSE 41.00 END
+      CASE WHEN destination_model ILIKE '%fable-5_2%'  THEN 40.00
+           WHEN destination_model ILIKE '%fable%'      THEN 50.00
+           WHEN destination_model ILIKE '%opus-5_5%'   THEN 20.00
+           WHEN destination_model ILIKE '%opus-4_1%'   THEN 75.00
+           WHEN destination_model ILIKE '%opus-4'      THEN 75.00
+           WHEN destination_model ILIKE '%opus%'       THEN 25.00
+           WHEN destination_model ILIKE '%sonnet-5%'   THEN 10.00
+           WHEN destination_model ILIKE '%sonnet%'     THEN 15.00
+           WHEN destination_model ILIKE '%haiku-5_5%'  THEN 2.50
+           WHEN destination_model ILIKE '%haiku%'      THEN 5.00
+           ELSE 75.00 END
   , 4)                                               AS est_usd
 FROM system.ai_gateway.usage
 WHERE requester_type = 'USER_GROUP'
@@ -71,12 +87,14 @@ ORDER BY requester_type, tokens DESC;
 
 
 -- 4. Who is acting under a project role (the human behind the role), from the audit log.
---    Unity Catalog events made under a role carry run_by (the person or SP) and run_as (the role).
---    The gateway's own token check (accounts.oidcTokenAuthorization) has run_as only, so it is
---    excluded here.
+--    Events made under a role carry run_by (the person or SP) and run_as (the role). The
+--    gateway's own token check (accounts.oidcTokenAuthorization) has run_as only, so it is
+--    excluded here. model_calls counts gateway model calls (ai-gateway queryModel); for tokens
+--    and spend per person, use query 7.
 SELECT
   identity_metadata.run_as                AS project_role,
   identity_metadata.run_by                AS actual_principal,
+  COUNT_IF(service_name = 'ai-gateway' AND action_name = 'queryModel') AS model_calls,
   COUNT(*)                                AS events,
   COUNT_IF(action_name = 'authzEval')     AS gateway_authz_checks,
   MIN(event_time)                         AS first_seen,
@@ -124,34 +142,79 @@ WHERE identity_metadata.run_as = :project_group
 ORDER BY event_time;
 
 
--- 7. Approximate per-person split of a project's usage.
---    There is no shared request id between usage and audit, so each usage row is matched to the
---    nearest authzEval by the same role within a few seconds. Treat it as an estimate.
+-- 7. Per-person split of a project's usage (exact).
+--    Each gateway call writes an audit event (service_name 'ai-gateway', action 'queryModel')
+--    whose request_id equals system.ai_gateway.usage.request_id. The audit event holds the person
+--    or service principal (run_by); the usage row holds the tokens. Join them on request_id.
+--    - Observed behaviour, not yet in the public audit log reference: the queryModel event (its
+--      name, fields or the shared request_id) may change. Watch for '<no audit match>' rows.
+--    - Audit trails real time by ~15 minutes to over an hour and can arrive out of order; usage
+--      by ~20 minutes to a few hours. Recent rows without an audit event yet show as
+--      '<audit pending>'; older ones as '<no audit match>' (worth investigating).
+--    - The audit side is bounded with a one-day margin (event_date for pruning, event_time for
+--      the window), so a session time zone ahead of UTC doesn't drop rows near the window start.
+--    - One audit row is kept per request_id, so a redelivered event can't double-count a call.
+--    - calls counts successful calls; failed_calls counts rejected ones (for example budget
+--      blocks), which carry no tokens.
+--    - Prices are list prices in USD per 1M tokens and must match query 1 and pattern 1's price
+--      map. Models that match no pattern use the highest rate (Opus 4/4.1), which overstates
+--      rather than understates spend.
 WITH u AS (
-  SELECT request_id, event_time, requester, total_tokens
+  SELECT request_id, event_time, requester, destination_model, status_code,
+         input_tokens, output_tokens, total_tokens
   FROM system.ai_gateway.usage
-  WHERE requester = :project_group AND event_time >= :start_ts
-),
-a AS (
-  SELECT event_time, identity_metadata.run_as AS run_as, identity_metadata.run_by AS run_by
-  FROM system.access.audit
-  WHERE action_name = 'authzEval'
-    AND identity_metadata.run_as = :project_group
+  WHERE requester = :project_group
+    AND requester_type = 'USER_GROUP'
     AND event_time >= :start_ts
 ),
-matched AS (
-  SELECT u.request_id, u.total_tokens, a.run_by,
-         ROW_NUMBER() OVER (PARTITION BY u.request_id
-                            ORDER BY abs(unix_millis(u.event_time) - unix_millis(a.event_time))) AS rn
-  FROM u JOIN a
-    ON a.run_as = u.requester
-   AND a.event_time BETWEEN u.event_time - INTERVAL 10 SECONDS AND u.event_time + INTERVAL 10 SECONDS
+a AS (
+  SELECT request_id, identity_metadata.run_by AS run_by
+  FROM system.access.audit
+  WHERE service_name = 'ai-gateway'
+    AND action_name = 'queryModel'
+    AND event_date >= date_sub(to_date(:start_ts), 1)                 -- partition pruning
+    AND event_time >= CAST(:start_ts AS TIMESTAMP) - INTERVAL 1 DAY
+    AND request_id IN (SELECT request_id FROM u)                     -- only this role's calls
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY request_id ORDER BY event_time) = 1
 )
-SELECT run_by AS actual_principal, COUNT(*) AS calls, SUM(total_tokens) AS tokens
-FROM matched
-WHERE rn = 1
+SELECT
+  u.requester                                        AS project_role,
+  CASE WHEN a.run_by IS NOT NULL THEN a.run_by
+       WHEN u.event_time >= current_timestamp() - INTERVAL 3 HOURS THEN '<audit pending>'
+       ELSE '<no audit match>' END                   AS actual_principal,
+  COUNT_IF(u.status_code < 400)                      AS calls,
+  COUNT_IF(u.status_code >= 400)                     AS failed_calls,
+  SUM(u.total_tokens)                                AS tokens,
+  ROUND(SUM(
+    COALESCE(u.input_tokens, 0) / 1e6 *
+      CASE WHEN u.destination_model ILIKE '%fable-5_2%'  THEN 8.00
+           WHEN u.destination_model ILIKE '%fable%'      THEN 10.00
+           WHEN u.destination_model ILIKE '%opus-5_5%'   THEN 4.00
+           WHEN u.destination_model ILIKE '%opus-4_1%'   THEN 15.00
+           WHEN u.destination_model ILIKE '%opus-4'      THEN 15.00
+           WHEN u.destination_model ILIKE '%opus%'       THEN 5.00
+           WHEN u.destination_model ILIKE '%sonnet-5%'   THEN 2.00
+           WHEN u.destination_model ILIKE '%sonnet%'     THEN 3.00
+           WHEN u.destination_model ILIKE '%haiku-5_5%'  THEN 0.50
+           WHEN u.destination_model ILIKE '%haiku%'      THEN 1.00
+           ELSE 15.00 END
+    + COALESCE(u.output_tokens, 0) / 1e6 *
+      CASE WHEN u.destination_model ILIKE '%fable-5_2%'  THEN 40.00
+           WHEN u.destination_model ILIKE '%fable%'      THEN 50.00
+           WHEN u.destination_model ILIKE '%opus-5_5%'   THEN 20.00
+           WHEN u.destination_model ILIKE '%opus-4_1%'   THEN 75.00
+           WHEN u.destination_model ILIKE '%opus-4'      THEN 75.00
+           WHEN u.destination_model ILIKE '%opus%'       THEN 25.00
+           WHEN u.destination_model ILIKE '%sonnet-5%'   THEN 10.00
+           WHEN u.destination_model ILIKE '%sonnet%'     THEN 15.00
+           WHEN u.destination_model ILIKE '%haiku-5_5%'  THEN 2.50
+           WHEN u.destination_model ILIKE '%haiku%'      THEN 5.00
+           ELSE 75.00 END
+  ), 4)                                              AS est_usd
+FROM u
+LEFT JOIN a USING (request_id)
 GROUP BY ALL
-ORDER BY tokens DESC;
+ORDER BY est_usd DESC;
 
 
 -- 8. Billing (DBUs) for gateway usage, by run_as / run_by.

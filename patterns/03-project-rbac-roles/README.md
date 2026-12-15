@@ -59,7 +59,10 @@ Unity Gateway treats the assumed role as the caller:
   its `ag` claim.
 - **Service principal (M2M):** add `assume_group=<group-id>` to the workspace token request:
   `POST <workspace>/oidc/v1/token` with `grant_type=client_credentials`, `scope=all-apis` and
-  `assume_group=<group-id>`. This works only for workspace-level tokens.
+  `assume_group=<group-id>` (the numeric group ID). This works only for workspace-level tokens.
+  The service principal needs to be assigned to the workspace with an entitlement such as
+  **Consumer access**. After a new Assume grant, allow a few minutes: until it applies, the token
+  is issued without the `ag` claim and the call is made as the service principal itself.
 - **Gateway call:** unchanged, for example
   `POST <workspace>/ai-gateway/mlflow/v1/chat/completions` with `"model": "<catalog>.<schema>.<model-service>"`.
 
@@ -68,11 +71,23 @@ Unity Gateway treats the assumed role as the caller:
 | Question | Where to look |
 |---|---|
 | Project spend | `system.ai_gateway.usage`: `requester = '<project group>'` and `requester_type = 'USER_GROUP'` |
-| Who spent it | `system.access.audit`: Unity Catalog events with `identity_metadata.run_as = '<project group>'`. `identity_metadata.run_by` is the actual person |
+| Who spent it | `system.access.audit`: events with `service_name = 'ai-gateway'` and `action_name = 'queryModel'`. `identity_metadata.run_by` is the actual person, `identity_metadata.run_as` the role |
+| Live view of calls | The unified trace table (`<catalog>.<schema>.unity_gateway_otel_spans`): `attributes:['enduser.id']` is the role, `attributes:['databricks.request_id']` the request. Beta: an account admin turns on the **Enhanced Unity Gateway** preview, a metastore admin picks the catalog and schema under **Configure tracing**, and only the table owner can read it until access is granted ([docs](https://docs.databricks.com/aws/en/ai-gateway/unified-trace-table)) |
 | Live budget status | Account console, Budgets, the budget, **Per user spend** tab. The project group shows up as a "user" |
 
-The usage table records **only the role**, not the person. To break a project's spend down by
-person, join it to the audit log's `run_by`.
+The usage table and the trace table record **only the role**. The person is on the audit log's
+`queryModel` event, which carries the **same `request_id`** as the usage row and the trace span.
+Join usage to audit on `request_id` for an exact per-person breakdown of a project's spend:
+[sql/monitoring.sql](sql/monitoring.sql), query 7. This works the same for people and for
+service principals that assume the role (`run_by` is then the service principal's application ID).
+Traces arrive in near real time; the audit log from about 15 minutes to over an hour later, and not
+always in order; usage from about 20 minutes to a few hours later.
+
+> **Observed, not yet documented.** The `ai-gateway` / `queryModel` audit event isn't in the public
+> [audit log reference](https://docs.databricks.com/aws/en/admin/account-settings/audit-logs) yet
+> (only Insights and routing actions are listed under `ai-gateway`). Its name, fields or the shared
+> `request_id` may change, so check query 7 still matches your usage rows before relying on it for
+> chargeback. Rows labelled `<no audit match>` are the signal that something changed.
 
 ## Rules and caveats
 
