@@ -6,257 +6,487 @@
 <title>AI Budget Center</title>
 <style>
   :root{
-    --bg:#f5f6f8; --card:#fff; --ink:#1b2b34; --muted:#5b6b75; --line:#e4e8eb;
-    --navy:#1b3139; --accent:#ff3621; --ok:#137333; --warn:#b45309; --danger:#a50e0e;
-    --chip:#eef1f4;
+    color-scheme: light;
+    --page:#f6f7f9; --surface:#ffffff; --surface-2:#f9fafb; --line:#e5e7eb; --line-strong:#d1d5db;
+    --ink:#0b0b0b; --ink-2:#52514e; --ink-3:#898781;
+    --accent:#2a78d6; --accent-ink:#ffffff; --accent-soft:#cde2fb; --accent-wash:#eef5fe;
+    --good:#0ca30c; --good-ink:#006300; --good-wash:#ecfdf3;
+    --warn:#fab219; --warn-ink:#8a5a00; --warn-soft:#fde7b0; --warn-wash:#fff8e6;
+    --crit:#d03b3b; --crit-ink:#a32a2a; --crit-soft:#f6caca; --crit-wash:#fdf1f1;
+    --shadow:0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.06);
+    --radius:12px;
+    --skeleton-a:#eceef1; --skeleton-b:#f6f7f9;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      color-scheme: dark;
+      --page:#0d0d0d; --surface:#1a1a19; --surface-2:#202020; --line:#2c2c2a; --line-strong:#383835;
+      --ink:#f0efec; --ink-2:#c3c2b7; --ink-3:#898781;
+      --accent:#3987e5; --accent-ink:#ffffff; --accent-soft:#184f95; --accent-wash:#14263d;
+      --good:#0ca30c; --good-ink:#0ca30c; --good-wash:#102a14;
+      --warn:#fab219; --warn-ink:#fab219; --warn-soft:#5a4410; --warn-wash:#2a220d;
+      --crit:#d03b3b; --crit-ink:#e66767; --crit-soft:#5a2121; --crit-wash:#2a1313;
+      --shadow:none;
+      --skeleton-a:#262625; --skeleton-b:#2f2f2d;
+    }
   }
   *{box-sizing:border-box}
-  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-       background:var(--bg);color:var(--ink)}
-  header{background:var(--navy);color:#fff;padding:14px 22px;display:flex;align-items:center;gap:12px}
-  header .logo{font-weight:700;font-size:17px;letter-spacing:.2px}
-  header .logo b{color:var(--accent)}
-  header .spacer{flex:1}
-  header .who{font-size:13px;opacity:.9}
-  .chip{display:inline-block;background:var(--chip);color:var(--navy);border-radius:999px;
-        padding:3px 10px;font-size:12px;font-weight:600}
-  .chip.steward{background:#e7f0ff;color:#1d4ed8}
-  main{max-width:960px;margin:22px auto;padding:0 18px}
-  .tabs{display:flex;gap:8px;margin-bottom:18px}
-  .tab{padding:8px 16px;border-radius:8px;cursor:pointer;font-weight:600;font-size:14px;color:var(--muted)}
-  .tab.active{background:var(--navy);color:#fff}
-  .tab .badge{background:var(--accent);color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-left:6px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px;
-        box-shadow:0 1px 2px rgba(16,24,40,.04)}
-  .card h3{margin:0 0 14px;font-size:15px}
-  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
-  .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-  .kpi .label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
-  .kpi .val{font-size:24px;font-weight:700;margin-top:6px}
-  .bar{height:10px;background:#eceff2;border-radius:999px;overflow:hidden;margin:8px 0 4px}
-  .bar > span{display:block;height:100%;background:var(--ok);transition:width .4s}
-  .bar.warn > span{background:var(--warn)} .bar.over > span{background:var(--danger)}
-  table{width:100%;border-collapse:collapse;font-size:14px}
-  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}
-  th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.3px}
-  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-  .btn{border:0;border-radius:8px;padding:9px 16px;font-size:14px;font-weight:600;cursor:pointer}
-  .btn.primary{background:var(--accent);color:#fff}
-  .btn.approve{background:var(--ok);color:#fff} .btn.deny{background:var(--danger);color:#fff}
-  .btn:disabled{opacity:.45;cursor:not-allowed}
-  .btn.ghost{background:var(--chip);color:var(--navy)}
-  .muted{color:var(--muted)} .small{font-size:13px}
-  .banner{border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:14px}
-  .banner.warn{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412}
-  .banner.ok{background:#ecfdf3;border:1px solid #abefc6;color:#087443}
-  .banner.info{background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af}
-  .notif{border-left:3px solid var(--line);padding:8px 12px;margin-bottom:8px;background:#fafbfc;border-radius:0 8px 8px 0}
-  .notif.unread{border-left-color:var(--accent);background:#fff}
-  .notif .t{font-weight:600;font-size:14px} .notif .b{white-space:pre-wrap;font-size:13px;color:var(--muted);margin-top:3px}
-  .notif .when{font-size:11px;color:var(--muted);margin-top:4px}
-  .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-  .st{font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px}
-  .st.pending{background:#fef9c3;color:#854d0e} .st.approved{background:#dcfce7;color:#166534}
-  .st.denied{background:#fee2e2;color:#991b1b}
-  .reason{border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:13px;width:200px}
-  .hidden{display:none}
-  .empty{color:var(--muted);font-style:italic;padding:8px 2px}
-  @media(max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  html,body{margin:0}
+  body{font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       background:var(--page);color:var(--ink);-webkit-font-smoothing:antialiased}
+  button,input{font:inherit;color:inherit}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+
+  /* top bar */
+  .topbar{position:sticky;top:0;z-index:10;background:var(--surface);border-bottom:1px solid var(--line)}
+  .topbar-in{max-width:1080px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:14px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;letter-spacing:-.01em}
+  .mark{width:28px;height:28px;border-radius:8px;background:var(--accent);display:grid;place-items:center}
+  .mark svg{width:16px;height:16px;fill:#fff}
+  .spacer{flex:1}
+  .who{display:flex;align-items:center;gap:8px;color:var(--ink-2);font-size:13px;min-width:0}
+  .who .email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+  .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;
+        padding:2px 10px;font-size:12px;font-weight:500;color:var(--ink-2);background:var(--surface-2)}
+  .pill.approver{border-color:transparent;background:var(--accent-wash);color:var(--accent)}
+  .icon-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);
+            border-radius:8px;padding:6px 10px;cursor:pointer;font-size:13px;color:var(--ink-2)}
+  .icon-btn:hover{background:var(--surface-2)}
+  .icon-btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2}
+  .icon-btn.spin svg{animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  main{max-width:1080px;margin:0 auto;padding:24px}
+  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+  h1{font-size:22px;line-height:1.25;margin:0;font-weight:600;letter-spacing:-.015em}
+  .sub{color:var(--ink-2);margin-top:2px}
+
+  /* segmented tabs */
+  .seg{display:inline-flex;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:3px}
+  .seg button{border:0;background:transparent;border-radius:7px;padding:6px 14px;cursor:pointer;color:var(--ink-2);
+              font-weight:500;display:inline-flex;align-items:center;gap:8px}
+  .seg button[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
+  .count{min-width:18px;height:18px;padding:0 6px;border-radius:999px;background:var(--accent);color:var(--accent-ink);
+         font-size:11px;font-weight:600;display:inline-grid;place-items:center}
+
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+  .card-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px 0}
+  .card-h h2{font-size:14px;font-weight:600;margin:0}
+  .card-b{padding:14px 20px 18px}
+  .hint{color:var(--ink-3);font-size:12px}
+
+  /* alert */
+  .alert{display:flex;gap:10px;align-items:flex-start;border-radius:10px;padding:12px 14px;margin-bottom:16px;border:1px solid}
+  .alert svg{flex:none;width:18px;height:18px;margin-top:1px;fill:currentColor}
+  .alert.crit{background:var(--crit-wash);border-color:var(--crit-soft);color:var(--crit-ink)}
+  .alert.warn{background:var(--warn-wash);border-color:var(--warn-soft);color:var(--warn-ink)}
+  .alert.info{background:var(--accent-wash);border-color:var(--accent-soft);color:var(--accent)}
+  .alert b{font-weight:600}
+  .alert .alert-t{color:var(--ink)}
+
+  /* hero */
+  .hero{display:grid;grid-template-columns:1.6fr 1fr;gap:0}
+  .hero > div{padding:22px 24px}
+  .hero .side{border-left:1px solid var(--line);display:flex;flex-direction:column;justify-content:center;gap:12px}
+  .label{color:var(--ink-2);font-size:13px}
+  .hero-fig{font-size:48px;line-height:1.05;font-weight:600;letter-spacing:-.02em;margin:6px 0 4px}
+  .hero-of{color:var(--ink-2)}
+  .meter{position:relative;height:10px;border-radius:999px;background:var(--accent-soft);overflow:hidden;margin:18px 0 10px}
+  .meter > span{position:absolute;inset:0 auto 0 0;border-radius:999px;background:var(--accent);transition:width .5s ease}
+  .meter.warn{background:var(--warn-soft)} .meter.warn > span{background:var(--warn)}
+  .meter.crit{background:var(--crit-soft)} .meter.crit > span{background:var(--crit)}
+  .meter-row{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;color:var(--ink-2)}
+  .status{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--ink)}
+  .status svg{width:16px;height:16px}
+  .status.ok svg{fill:var(--good)} .status.warn svg{fill:var(--warn)} .status.crit svg{fill:var(--crit)}
+  .next{font-size:13px;color:var(--ink-2)}
+  .next b{color:var(--ink);font-weight:600}
+
+  /* buttons */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:8px;padding:9px 16px;
+       font-weight:500;cursor:pointer;border:1px solid transparent;white-space:nowrap}
+  .btn.primary{background:var(--accent);color:var(--accent-ink)}
+  .btn.primary:hover{filter:brightness(1.07)}
+  .btn.secondary{background:var(--surface);border-color:var(--line-strong);color:var(--ink)}
+  .btn.secondary:hover{background:var(--surface-2)}
+  .btn.danger{background:var(--surface);border-color:var(--crit-soft);color:var(--crit-ink)}
+  .btn.danger:hover{background:var(--crit-wash)}
+  .btn:disabled{opacity:.5;cursor:not-allowed;filter:none}
+
+  /* stat tiles */
+  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+  .tile{padding:14px 16px}
+  .tile .v{font-size:22px;font-weight:600;margin-top:4px;letter-spacing:-.01em}
+  .tile .s{font-size:12px;color:var(--ink-3);margin-top:2px}
+
+  /* tables */
+  table{width:100%;border-collapse:collapse}
+  th{font-size:12px;font-weight:500;color:var(--ink-3);text-align:left;padding:0 10px 8px;border-bottom:1px solid var(--line)}
+  td{padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+  tr:last-child td{border-bottom:0}
+  .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .nowrap{white-space:nowrap}
+  .model{font-weight:500}
+  .share{display:flex;align-items:center;gap:10px;min-width:140px}
+  .share .track{flex:1;height:6px;border-radius:999px;background:var(--accent-wash)}
+  .share .fill{height:100%;border-radius:999px;background:var(--accent)}
+  .share .pct{width:38px;text-align:right;color:var(--ink-2);font-size:12px;font-variant-numeric:tabular-nums}
+
+  .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px}
+  .tbl{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .brand{white-space:nowrap}
+
+  /* notifications */
+  .notifs{list-style:none;margin:0;padding:0}
+  .notifs li{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .notifs li:last-child{border-bottom:0}
+  .dot{flex:none;width:8px;height:8px;border-radius:50%;margin-top:7px;background:transparent}
+  .unread .dot{background:var(--accent)}
+  .n-t{font-weight:500}
+  .n-b{color:var(--ink-2);font-size:13px;white-space:pre-wrap;margin-top:2px}
+  .n-w{color:var(--ink-3);font-size:12px;margin-top:4px}
+
+  /* request status */
+  .st{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;border-radius:999px;padding:2px 9px;border:1px solid var(--line)}
+  .st::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink-3)}
+  .st.pending::before{background:var(--warn)} .st.approved::before{background:var(--good)} .st.denied::before{background:var(--crit)}
+
+  /* approvals */
+  .req{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}
+  .req:last-child{border-bottom:0}
+  .avatar{width:36px;height:36px;border-radius:50%;background:var(--accent-wash);color:var(--accent);display:grid;place-items:center;font-weight:600}
+  .req .who-l{font-weight:500;word-break:break-all}
+  .req .meta{color:var(--ink-2);font-size:13px;margin-top:2px}
+  .chip{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:0 6px;font-size:12px;color:var(--ink-2);background:var(--surface-2)}
+  .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+  .reason{border:1px solid var(--line-strong);background:var(--surface);border-radius:8px;padding:8px 10px;width:200px}
+
+  .empty{color:var(--ink-3);padding:18px 0;text-align:center}
+  .foot{color:var(--ink-3);font-size:12px;margin-top:20px;text-align:center}
+  .hidden{display:none !important}
+
+  /* skeletons */
+  .sk{display:inline-block;border-radius:6px;background:linear-gradient(90deg,var(--skeleton-a),var(--skeleton-b),var(--skeleton-a));
+      background-size:200% 100%;animation:sh 1.2s ease-in-out infinite;color:transparent !important;user-select:none}
+  .sk.w60{width:60px} .sk.w90{width:90px} .sk.w140{width:140px} .sk.w220{width:220px} .sk.wfull{width:100%}
+  @keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+  @media (prefers-reduced-motion: reduce){.sk,.icon-btn.spin svg{animation:none}.meter > span{transition:none}}
+
+  /* toast */
+  .toasts{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:20}
+  .toast{background:var(--ink);color:var(--surface);border-radius:10px;padding:10px 14px;box-shadow:0 6px 20px rgba(0,0,0,.18);
+         font-size:13px;max-width:360px}
+  .toast.err{background:var(--crit);color:#fff}
+
+  @media (max-width:820px){
+    .hero{grid-template-columns:1fr} .hero .side{border-left:0;border-top:1px solid var(--line)}
+    .tiles{grid-template-columns:repeat(2,minmax(0,1fr))} .grid2{grid-template-columns:minmax(0,1fr)}
+    .req{grid-template-columns:auto 1fr} .actions{grid-column:1 / -1;justify-content:flex-start}
+    .who .email{max-width:140px}
+  }
+  @media (max-width:640px){
+    .topbar-in{padding:10px 16px;gap:10px} main{padding:16px}
+    .who .email{display:none} #updated{display:none}
+    .opt{display:none} .share{min-width:90px}
+    .hero-fig{font-size:40px} .reason{width:100%}
+  }
 </style>
 </head>
 <body>
-<header>
-  <div class="logo">AI <b>Budget</b> Center</div>
-  <div class="spacer"></div>
-  <div class="who"><span id="who">…</span> <span id="roleChip"></span></div>
-  <button class="btn ghost" style="margin-left:12px" onclick="loadAll()">Refresh</button>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2 12h2V7H2v5zm4 0h2V4H6v8zm4 0h2V9h-2v3zm-8 2h12v1H2z"/></svg></span>
+      AI Budget Center
+    </div>
+    <div class="spacer"></div>
+    <div class="who"><span class="email" id="who"><span class="sk w140">loading</span></span><span id="role"></span></div>
+    <button class="icon-btn" id="refresh" type="button" title="Refresh">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5"/></svg>
+      <span id="updated">Refresh</span>
+    </button>
+  </div>
 </header>
 
 <main>
-  <div class="tabs">
-    <div class="tab active" id="tab-me" onclick="showTab('me')">My budget</div>
-    <div class="tab hidden" id="tab-approvals" onclick="showTab('approvals')">Approvals <span class="badge hidden" id="apCount"></span></div>
+  <div class="page-head">
+    <div>
+      <h1 id="title">My AI budget</h1>
+      <div class="sub" id="subtitle">Month-to-date spend on the shared AI service</div>
+    </div>
+    <div class="seg hidden" role="tablist" id="tabs">
+      <button role="tab" aria-selected="true" id="tab-me" type="button">My budget</button>
+      <button role="tab" aria-selected="false" id="tab-ap" type="button">Approvals <span class="count hidden" id="apCount"></span></button>
+    </div>
   </div>
 
   <!-- MY BUDGET -->
-  <section id="view-me">
-    <div id="banner"></div>
+  <section id="view-me" role="tabpanel" aria-labelledby="tab-me">
+    <div id="alert"></div>
 
-    <div class="kpis">
-      <div class="kpi"><div class="label">Current tier</div><div class="val" id="kTier">-</div></div>
-      <div class="kpi"><div class="label">Spent (MTD)</div><div class="val" id="kSpent">-</div></div>
-      <div class="kpi"><div class="label">Budget ceiling</div><div class="val" id="kCeil">-</div></div>
-      <div class="kpi"><div class="label">Used</div><div class="val" id="kPct">-</div></div>
-    </div>
-
-    <div class="card">
-      <div class="bar" id="bar"><span id="barFill" style="width:0"></span></div>
-      <div class="row" style="justify-content:space-between">
-        <span class="small muted" id="barLabel"></span>
-        <div class="row">
-          <span class="small muted" id="reqStatus"></span>
-          <button class="btn primary" id="reqBtn" onclick="requestElevation()">Request more budget</button>
-        </div>
+    <div class="card hero">
+      <div>
+        <div class="label">Spent this month</div>
+        <div class="hero-fig" id="spent"><span class="sk w220">$0.00</span></div>
+        <div class="hero-of" id="of"><span class="sk w140">of $0.00</span></div>
+        <div class="meter" id="meter" role="meter" aria-label="Budget used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="meterFill" style="width:0"></span></div>
+        <div class="meter-row"><span id="statusLabel"><span class="sk w90">status</span></span><span id="pct"></span></div>
+      </div>
+      <div class="side">
+        <div class="next" id="next"><span class="sk w220">next tier</span></div>
+        <div><button class="btn primary" id="reqBtn" type="button" disabled>Request more budget</button></div>
+        <div class="hint" id="reqHint"></div>
       </div>
     </div>
 
-    <div class="card">
-      <h3>Your usage by model (month to date)</h3>
-      <table>
-        <thead><tr><th>Model</th><th class="num">Calls</th><th class="num">Input tokens</th>
-          <th class="num">Output tokens</th><th class="num">Est. spend</th></tr></thead>
-        <tbody id="usageRows"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
-      </table>
+    <div class="tiles">
+      <div class="card tile"><div class="label">Current tier</div><div class="v" id="tTier"><span class="sk w90">tier</span></div><div class="s" id="tTierS">&nbsp;</div></div>
+      <div class="card tile"><div class="label">Monthly limit</div><div class="v" id="tLimit"><span class="sk w90">$0</span></div><div class="s">Set by your tier</div></div>
+      <div class="card tile"><div class="label">Calls</div><div class="v" id="tCalls"><span class="sk w60">0</span></div><div class="s">This month</div></div>
+      <div class="card tile"><div class="label">Tokens</div><div class="v" id="tTokens"><span class="sk w60">0</span></div><div class="s" id="tTokensS">&nbsp;</div></div>
     </div>
 
     <div class="card">
-      <h3>Notifications</h3>
-      <div id="notifs"><div class="empty">Loading…</div></div>
+      <div class="card-h"><h2>Usage by model</h2><span class="hint">Estimated at list price</span></div>
+      <div class="card-b">
+        <div class="tbl"><table>
+          <thead><tr><th>Model</th><th>Share of spend</th><th class="num">Calls</th><th class="num opt">Input tokens</th><th class="num opt">Output tokens</th><th class="num">Spend</th></tr></thead>
+          <tbody id="usageRows"><tr><td colspan="6"><span class="sk wfull">loading</span></td></tr></tbody>
+        </table></div>
+      </div>
     </div>
 
-    <div class="card">
-      <h3>Your requests</h3>
-      <table>
-        <thead><tr><th>Requested</th><th>Move</th><th>Status</th><th>Decided by</th></tr></thead>
-        <tbody id="reqRows"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
-      </table>
+    <div class="grid2">
+      <div class="card">
+        <div class="card-h"><h2>Notifications</h2><span class="hint" id="nCount"></span></div>
+        <div class="card-b"><ul class="notifs" id="notifs"><li><span class="sk wfull">loading</span></li></ul></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h2>Your requests</h2></div>
+        <div class="card-b">
+          <div class="tbl"><table>
+            <thead><tr><th>Requested</th><th>Change</th><th>Status</th><th class="opt">Decided by</th></tr></thead>
+            <tbody id="reqRows"><tr><td colspan="4"><span class="sk wfull">loading</span></td></tr></tbody>
+          </table></div>
+        </div>
+      </div>
     </div>
   </section>
 
   <!-- APPROVALS -->
-  <section id="view-approvals" class="hidden">
+  <section id="view-ap" class="hidden" role="tabpanel" aria-labelledby="tab-ap">
     <div class="card">
-      <h3>Pending elevation requests</h3>
-      <div id="approvals"><div class="empty">Loading…</div></div>
+      <div class="card-h"><h2>Pending requests</h2><span class="hint">Approving adds the person to the next tier's group</span></div>
+      <div id="approvals" style="margin-top:8px"><div class="req"><span class="sk wfull">loading</span></div></div>
     </div>
   </section>
+
+  <div class="foot">Usage data can trail real time by up to a few hours. Spend is estimated from token counts at list price; the budget itself enforces the limit.</div>
 </main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>
 const $ = id => document.getElementById(id);
-const fmt$ = v => "$" + (Number(v)||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-const fmtN = v => (Number(v)||0).toLocaleString();
-let ME = null;
+const usd = v => "$" + (Number(v)||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const num = v => (Number(v)||0).toLocaleString();
+const compact = v => new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:1}).format(Number(v)||0);
+function esc(s){ return String(s??"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+const ICON = {
+  ok:   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm3.2 5.3-3.8 3.8a.7.7 0 0 1-1 0L4.8 8.5l1-1 1.1 1.1 3.3-3.3 1 1z"/></svg>',
+  warn: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 15 14H1L8 1.2zM7.3 6v4h1.4V6H7.3zm0 5v1.4h1.4V11H7.3z"/></svg>',
+  crit: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zM7.3 4h1.4v5H7.3V4zm0 6.2h1.4v1.4H7.3v-1.4z"/></svg>',
+  info: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm.7 11H7.3V7h1.4v5zM8 5.6a.9.9 0 1 1 0-1.8.9.9 0 0 1 0 1.8z"/></svg>',
+};
+const NEAR = 0.8;   // "near limit" from 80% of the ceiling
+
+let ME = null, TAB = "me", busy = false, lastLoad = 0;
+
+function toast(msg, err){
+  const t = document.createElement("div"); t.className = "toast" + (err ? " err" : ""); t.textContent = msg;
+  $("toasts").appendChild(t); setTimeout(() => t.remove(), 4500);
+}
 
 async function api(path, opts){
   const r = await fetch(path, opts);
-  if(!r.ok) throw new Error(path+" -> "+r.status);
+  if(!r.ok){
+    let detail = r.status; try{ detail = (await r.json()).detail || detail; }catch(e){}
+    const e = new Error(String(detail)); e.status = r.status; throw e;
+  }
   return r.json();
 }
 
-function showTab(t){
-  $("tab-me").classList.toggle("active", t==="me");
-  $("tab-approvals").classList.toggle("active", t==="approvals");
-  $("view-me").classList.toggle("hidden", t!=="me");
-  $("view-approvals").classList.toggle("hidden", t!=="approvals");
-  if(t==="approvals") loadApprovals();
+/* ---------- render ---------- */
+function renderMe(me, pending){
+  ME = me;
+  $("who").textContent = me.email;
+  $("role").innerHTML = me.is_steward ? '<span class="pill approver">Approver</span>' : '<span class="pill">User</span>';
+  $("tabs").classList.toggle("hidden", !me.is_steward);
+  const c = $("apCount");
+  c.textContent = pending || ""; c.classList.toggle("hidden", !pending);
+
+  $("tTier").textContent = me.current_tier;
+  $("tTierS").textContent = me.has_open_request ? "Upgrade requested" : (me.can_request ? "Upgrade available" : "Top tier");
+  $("tLimit").textContent = usd(me.ceiling_usd);
+
+  const btn = $("reqBtn"), hint = $("reqHint");
+  if(!me.can_request){
+    $("next").innerHTML = "You're on the <b>highest tier</b>.";
+    btn.disabled = true; hint.textContent = "The limit resets at the start of next month.";
+  } else {
+    $("next").innerHTML = `Next tier: <b>${esc(me.next_tier)}</b> · ${usd(me.next_ceiling_usd)} a month`;
+    btn.disabled = me.has_open_request;
+    hint.textContent = me.has_open_request ? "Your request is waiting for an approver." : "An approver reviews every request.";
+  }
 }
 
-async function loadMe(){
-  ME = await api("/api/me");
-  $("who").textContent = ME.email;
-  $("roleChip").innerHTML = ME.is_steward ? '<span class="chip steward">Approver</span>' : '<span class="chip">User</span>';
-  $("kTier").textContent = ME.current_tier + " · " + fmt$(ME.ceiling_usd);
-  $("tab-approvals").classList.toggle("hidden", !ME.is_steward);
+function renderUsage(u){
+  const spent = Number(u.total_usd)||0, ceil = Number(u.ceiling_usd)||0;
+  const ratio = ceil > 0 ? spent/ceil : (spent > 0 ? 1 : 0);
+  const pct = Math.round(ratio*100);
+  const state = ratio >= 1 ? "crit" : ratio >= NEAR ? "warn" : "ok";
+  const label = {ok:"Within limit", warn:"Near limit", crit:"Limit reached"}[state];
 
-  // request button state
-  const btn = $("reqBtn"), status = $("reqStatus");
-  if(!ME.can_request){ btn.disabled=true; status.textContent="You're at the top tier."; }
-  else if(ME.has_open_request){ btn.disabled=true; status.textContent="Request pending approval…"; }
-  else { btn.disabled=false; status.textContent = ME.next_tier ? ("Next: "+ME.next_tier+" · "+fmt$(ME.next_ceiling_usd)) : ""; }
+  $("spent").textContent = usd(spent);
+  $("of").textContent = "of " + usd(ceil) + " monthly limit";
+  const m = $("meter"); m.className = "meter" + (state === "ok" ? "" : " " + state);
+  m.setAttribute("aria-valuenow", String(Math.min(pct, 100)));
+  m.setAttribute("aria-valuetext", `${pct}% used, ${label}`);
+  $("meterFill").style.width = Math.min(100, pct) + "%";
+  $("statusLabel").innerHTML = `<span class="status ${state}">${ICON[state]}${label}</span>`;
+  $("pct").textContent = pct + "% used";
+
+  $("tCalls").textContent = compact(u.calls);
+  $("tTokens").textContent = compact((u.total_in||0) + (u.total_out||0));
+  $("tTokensS").textContent = `${compact(u.total_in)} in · ${compact(u.total_out)} out`;
+
+  const models = u.models || [];
+  const total = models.reduce((a, x) => a + (Number(x.usd)||0), 0);
+  $("usageRows").innerHTML = models.length ? models.map(x => {
+    const share = total > 0 ? (Number(x.usd)||0)/total : 0, sp = Math.round(share*100);
+    const tip = `${x.model}: ${usd(x.usd)} (${sp}% of spend)`;
+    return `<tr><td class="model">${esc(x.model)}</td>
+      <td><div class="share" title="${esc(tip)}" aria-label="${esc(tip)}"><div class="track"><div class="fill" style="width:${sp}%"></div></div><span class="pct">${sp}%</span></div></td>
+      <td class="num">${num(x.calls)}</td><td class="num opt">${num(x.in_tok)}</td><td class="num opt">${num(x.out_tok)}</td><td class="num">${usd(x.usd)}</td></tr>`;
+  }).join("") : '<tr><td colspan="6" class="empty">No usage yet this month.</td></tr>';
+
+  const a = $("alert");
+  if(state === "crit" && ME && ME.can_request && !ME.has_open_request){
+    a.innerHTML = `<div class="alert crit">${ICON.crit}<div><b class="alert-t">You've reached your ${usd(ceil)} monthly limit.</b> Request more budget and an approver will review it. You can keep working on the base model in the meantime.</div></div>`;
+  } else if(ME && ME.has_open_request){
+    a.innerHTML = `<div class="alert info">${ICON.info}<div><b class="alert-t">Request submitted.</b> You'll be notified here when an approver decides.</div></div>`;
+  } else if(state === "warn"){
+    a.innerHTML = `<div class="alert warn">${ICON.warn}<div><b class="alert-t">You've used ${pct}% of your monthly limit.</b></div></div>`;
+  } else a.innerHTML = "";
 }
 
-async function loadUsage(){
-  const u = await api("/api/usage");
-  const spent = u.total_usd||0, ceil = u.ceiling_usd||1, pct = Math.min(100, Math.round(spent/ceil*100));
-  $("kSpent").textContent = fmt$(spent);
-  $("kCeil").textContent = fmt$(ceil);
-  $("kPct").textContent = pct + "%";
-  const bar = $("bar"); bar.className = "bar" + (spent>=ceil ? " over" : pct>=70 ? " warn" : "");
-  $("barFill").style.width = pct + "%";
-  $("barLabel").textContent = fmt$(spent) + " of " + fmt$(ceil) + " used";
-
-  const rows = (u.models||[]).map(m =>
-    `<tr><td>${esc(m.model)}</td><td class="num">${fmtN(m.calls)}</td><td class="num">${fmtN(m.in_tok)}</td>
-     <td class="num">${fmtN(m.out_tok)}</td><td class="num">${fmt$(m.usd)}</td></tr>`).join("");
-  $("usageRows").innerHTML = rows || '<tr><td colspan="5" class="empty">No usage yet this month.</td></tr>';
-
-  const b = $("banner");
-  if(u.over){ b.className="banner warn";
-    b.innerHTML = `You've reached your <b>${fmt$(ceil)}</b> budget. Request more below and an approver will review it. You can keep working on the base model in the meantime.`; }
-  else if(ME && ME.has_open_request){ b.className="banner info"; b.textContent="Your elevation request is awaiting approval."; }
-  else { b.className=""; b.textContent=""; }
-}
-
-async function loadNotifs(){
-  const ns = await api("/api/notifications");
+function renderNotifs(ns){
+  const unread = ns.filter(n => !n.read).length;
+  $("nCount").textContent = unread ? `${unread} new` : "";
   $("notifs").innerHTML = ns.length ? ns.map(n =>
-    `<div class="notif ${n.read?"":"unread"}"><div class="t">${esc(n.title)}</div>
-     <div class="b">${esc(n.body)}</div><div class="when">${esc(n.created_at)}</div></div>`).join("")
-    : '<div class="empty">No notifications.</div>';
-  if(ns.some(n=>!n.read)) fetch("/api/notifications/read",{method:"POST"});
+    `<li class="${n.read ? "" : "unread"}"><span class="dot" aria-hidden="true"></span><div>
+       <div class="n-t">${esc(n.title)}</div><div class="n-b">${esc(n.body)}</div><div class="n-w">${esc(n.created_at)}</div></div></li>`).join("")
+    : '<li class="empty" style="justify-content:center">No notifications.</li>';
+  if(unread) fetch("/api/notifications/read", {method:"POST"});
 }
 
-async function loadRequests(){
-  const rs = await api("/api/requests");
+function renderRequests(rs){
   $("reqRows").innerHTML = rs.length ? rs.map(a =>
-    `<tr><td class="small">${esc(a.requested_at||"-")}</td><td>${esc(a.from_tier)} → ${esc(a.to_tier)}</td>
-     <td><span class="st ${esc(a.status)}">${esc(a.status)}</span></td><td class="muted small">${esc(a.approver||"-")}</td></tr>`).join("")
+    `<tr><td class="hint nowrap">${esc(a.requested_at || "-")}</td><td class="nowrap">${esc(a.from_tier)} → ${esc(a.to_tier)}</td>
+     <td><span class="st ${esc(a.status)}">${esc(a.status)}</span></td><td class="hint opt">${esc(a.approver || "-")}</td></tr>`).join("")
     : '<tr><td colspan="4" class="empty">No requests yet.</td></tr>';
 }
 
-async function loadApprovals(){
-  let items=[];
-  try{ items = await api("/api/approvals"); }catch(e){ $("approvals").innerHTML='<div class="empty">Not authorized.</div>'; return; }
-  $("apCount").textContent = items.length; $("apCount").classList.toggle("hidden", !items.length);
-  if(!items.length){ $("approvals").innerHTML='<div class="empty">No pending requests. 🎉</div>'; return; }
-  $("approvals").innerHTML = items.map(a=>{
-    const models = (a.models||[]).slice(0,3).map(m=>`${esc(m.model)} (${fmt$(m.usd)})`).join(", ");
+function renderApprovals(items){
+  const c = $("apCount"); c.textContent = items.length || ""; c.classList.toggle("hidden", !items.length);
+  if(!items.length){ $("approvals").innerHTML = '<div class="empty">No pending requests.</div>'; return; }
+  $("approvals").innerHTML = items.map(a => {
     const own = ME && String(a.principal).toLowerCase() === String(ME.email).toLowerCase();
-    return `<div class="card" style="margin:0 0 12px;background:#fbfcfd">
-      <div class="row" style="justify-content:space-between">
-        <div><b>${esc(a.principal)}</b><div class="small muted">wants ${esc(a.from_tier)} → ${esc(a.to_tier)} · MTD ${fmt$(a.spend_usd)}</div>
-          <div class="small muted">${models||"no usage detail"}</div></div>
-        <div class="row">${own ? '<span class="small muted">Your request: another approver decides it.</span>' : `
-          <input class="reason" data-reason-for="${esc(a.request_id)}" placeholder="reason (optional)">
-          <button class="btn approve" data-rid="${esc(a.request_id)}" data-decision="approved">Approve</button>
-          <button class="btn deny" data-rid="${esc(a.request_id)}" data-decision="denied">Deny</button>`}
-        </div>
+    const models = (a.models || []).slice(0, 3).map(m => `${esc(m.model)} ${usd(m.usd)}`).join(" · ");
+    const initial = esc(String(a.principal || "?").trim().charAt(0).toUpperCase());
+    return `<div class="req">
+      <div class="avatar" aria-hidden="true">${initial}</div>
+      <div><div class="who-l">${esc(a.principal)}</div>
+        <div class="meta"><span class="chip">${esc(a.from_tier)}</span> → <span class="chip">${esc(a.to_tier)}</span> · ${usd(a.spend_usd)} this month · ${esc(a.requested_at || "")}</div>
+        <div class="meta">${models || "No usage detail yet"}</div></div>
+      <div class="actions">${own ? '<span class="hint">Your request: another approver decides it.</span>' : `
+        <input class="reason" name="reason" data-reason-for="${esc(a.request_id)}" placeholder="Reason (optional)" aria-label="Reason">
+        <button class="btn danger" type="button" data-rid="${esc(a.request_id)}" data-decision="denied">Deny</button>
+        <button class="btn primary" type="button" data-rid="${esc(a.request_id)}" data-decision="approved">Approve</button>`}
       </div></div>`;
   }).join("");
   // Values travel in data-* attributes and are read back as plain strings, never as code.
   $("approvals").querySelectorAll("button[data-rid]").forEach(b =>
-    b.addEventListener("click", () => decide(b.dataset.rid, b.dataset.decision)));
+    b.addEventListener("click", () => decide(b, b.dataset.rid, b.dataset.decision)));
+}
+
+/* ---------- data ---------- */
+async function loadHome(){
+  if(busy) return; busy = true; $("refresh").classList.add("spin");
+  try{
+    const h = await api("/api/home");
+    renderMe(h.me, h.pending_approvals);
+    renderNotifs(h.notifications);
+    renderRequests(h.requests);
+    // Usage comes from the slowest source; it arrives cached in /api/home or follows separately.
+    renderUsage(h.usage || await api("/api/usage"));
+    lastLoad = Date.now();
+    $("updated").textContent = "Updated " + new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+    if(TAB === "ap") loadApprovals();
+  }catch(e){
+    if(e.status === 401){ document.querySelector("main").innerHTML = '<div class="card card-b">Not signed in. Open this app from your Databricks workspace.</div>'; return; }
+    toast("Couldn't load your budget: " + e.message, true);
+  }finally{ busy = false; $("refresh").classList.remove("spin"); }
+}
+
+async function loadApprovals(){
+  try{ renderApprovals(await api("/api/approvals")); }
+  catch(e){ $("approvals").innerHTML = '<div class="empty">Not authorized to review requests.</div>'; }
 }
 
 async function requestElevation(){
-  $("reqBtn").disabled=true;
-  try{ await api("/api/request-elevation",{method:"POST"}); }catch(e){}
-  await loadMe(); await loadUsage(); await loadRequests(); await loadNotifs();
+  const b = $("reqBtn"); b.disabled = true;
+  try{
+    const r = await api("/api/request-elevation", {method:"POST"});
+    toast(r.action === "approval_requested" ? "Request sent to an approver." : (r.detail || "Nothing to request."));
+  }catch(e){ toast("Couldn't send the request: " + e.message, true); }
+  await loadHome();
 }
 
-async function decide(id, decision){
+async function decide(btn, id, decision){
   const input = [...document.querySelectorAll("input[data-reason-for]")].find(i => i.dataset.reasonFor === id);
   const reason = (input && input.value) || null;
-  const r = await fetch("/api/approvals/"+encodeURIComponent(id), {method:"POST",
+  btn.closest(".actions").querySelectorAll("button").forEach(x => x.disabled = true);
+  try{
+    await api("/api/approvals/" + encodeURIComponent(id), {method:"POST",
       headers:{"Content-Type":"application/json"}, body: JSON.stringify({decision, reason})});
-  if(!r.ok){
-    let msg = r.status;
-    try{ msg = (await r.json()).detail || msg; }catch(e){}
-    alert("Couldn't record the decision: " + msg);
-  }
-  await loadApprovals();
+    toast(decision === "approved" ? "Approved. The new limit applies within a minute." : "Request denied.");
+  }catch(e){ toast("Couldn't record the decision: " + e.message, true); }
+  await loadApprovals(); loadHome();
 }
 
-function esc(s){ return String(s??"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
-
-async function loadAll(){
-  try{ await loadMe(); }catch(e){ document.body.innerHTML="<main><div class='card'>Not signed in. Open this app from Databricks.</div></main>"; return; }
-  await Promise.all([loadUsage(), loadNotifs(), loadRequests()]);
-  if(ME.is_steward) loadApprovals();
+function showTab(t){
+  TAB = t;
+  $("tab-me").setAttribute("aria-selected", String(t === "me"));
+  $("tab-ap").setAttribute("aria-selected", String(t === "ap"));
+  $("view-me").classList.toggle("hidden", t !== "me");
+  $("view-ap").classList.toggle("hidden", t !== "ap");
+  $("title").textContent = t === "me" ? "My AI budget" : "Approvals";
+  $("subtitle").textContent = t === "me" ? "Month-to-date spend on the shared AI service" : "Requests for a higher monthly limit";
+  if(t === "ap") loadApprovals();
 }
-loadAll();
-setInterval(loadAll, 20000);   // light auto-refresh
+
+$("tab-me").addEventListener("click", () => showTab("me"));
+$("tab-ap").addEventListener("click", () => showTab("ap"));
+$("reqBtn").addEventListener("click", requestElevation);
+$("refresh").addEventListener("click", loadHome);
+
+// Refresh every 60 s while the tab is visible; catch up when it becomes visible again.
+const REFRESH_MS = 60000;
+setInterval(() => { if(!document.hidden) loadHome(); }, REFRESH_MS);
+document.addEventListener("visibilitychange", () => { if(!document.hidden && Date.now() - lastLoad > REFRESH_MS) loadHome(); });
+loadHome();
 </script>
 </body>
 </html>
